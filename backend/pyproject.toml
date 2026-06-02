@@ -40,7 +40,7 @@ dev = [
     "pytest-cov>=6.0,<7",
     "hypothesis>=6.119,<7",
     "aiosqlite>=0.20,<0.21",
-    "ruff>=0.8,<0.9",
+    "ruff>=0.8,<0.16",
     "mypy>=1.13,<2",
     "asgi-lifespan>=2.1,<3",
 ]
