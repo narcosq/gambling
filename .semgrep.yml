@@ -1,0 +1,107 @@
+# Semgrep configuration for AURUM.
+#
+# In CI we run the curated registry rulesets (p/python, p/security-audit,
+# p/secrets, p/owasp-top-ten, p/javascript, p/react, p/dockerfile, p/ci) via
+# `--config auto`-style references AND this local file. This file adds a few
+# AURUM-specific, money-path rules that the registry doesn't cover, and is what
+# the semgrep CI step points at alongside the registry packs.
+#
+# These local rules are ERROR severity and therefore FAIL the build — they
+# target real, exploitable patterns in a crypto-casino backend.
+
+rules:
+  # --- Disallow disabling TLS verification on outbound HTTP -----------------
+  - id: aurum-httpx-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: >
+      Outbound TLS verification is disabled (verify=False). On the money path
+      (TON/USDT settlement, toncenter calls) this enables MITM. Never disable
+      certificate verification.
+    patterns:
+      - pattern-either:
+          - pattern: httpx.$CLIENT(..., verify=False, ...)
+          - pattern: requests.$M(..., verify=False, ...)
+          - pattern: $C(..., verify=False, ...)
+    paths:
+      include:
+        - "backend/src/**/*.py"
+      exclude:
+        - "backend/tests/**"
+
+  # --- Disallow eval/exec on dynamic input ----------------------------------
+  - id: aurum-no-dynamic-eval-exec
+    languages: [python]
+    severity: ERROR
+    message: >
+      Use of eval()/exec() can lead to arbitrary code execution. Remove it or
+      replace with an explicit, safe parser.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+    paths:
+      include:
+        - "backend/src/**/*.py"
+      exclude:
+        - "backend/tests/**"
+
+  # --- Disallow subprocess with shell=True ----------------------------------
+  - id: aurum-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >
+      subprocess with shell=True is vulnerable to shell injection. Pass an
+      argv list and shell=False (the default).
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: os.system(...)
+    paths:
+      include:
+        - "backend/src/**/*.py"
+      exclude:
+        - "backend/tests/**"
+
+  # --- Disallow weak hashing for security purposes --------------------------
+  - id: aurum-weak-hash-md5-sha1
+    languages: [python]
+    severity: WARNING
+    message: >
+      MD5/SHA1 are cryptographically broken. For provably-fair commitments,
+      auth, or signatures use SHA-256+ / HMAC. (WARNING: may be a non-security
+      checksum — review before suppressing.)
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+    paths:
+      include:
+        - "backend/src/**/*.py"
+      exclude:
+        - "backend/tests/**"
+
+  # --- Frontend: forbid dangerouslySetInnerHTML with non-constant -----------
+  - id: aurum-react-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      dangerouslySetInnerHTML can introduce XSS. Render text, or sanitize the
+      HTML with a vetted sanitizer before injecting it.
+    pattern: <$EL dangerouslySetInnerHTML={...} />
+    paths:
+      include:
+        - "frontend/src/**/*.tsx"
+        - "frontend/src/**/*.jsx"
+
+  # --- Frontend: forbid eval in browser code --------------------------------
+  - id: aurum-js-no-eval
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >
+      eval() / new Function() execute arbitrary strings and are an XSS vector.
+      Remove them.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+    paths:
+      include:
+        - "frontend/src/**/*.ts"
+        - "frontend/src/**/*.tsx"

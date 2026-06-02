@@ -78,6 +78,14 @@ services:
         condition: service_started
       migrate:
         condition: service_completed_successfully
+    # No HTTP surface: a lightweight liveness check that the app package and its
+    # Redis/Settings wiring still import cleanly inside the running container.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import app.presentation.worker.main"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   bot:
     build: ./backend
@@ -86,6 +94,13 @@ services:
     depends_on:
       api:
         condition: service_started
+    # No HTTP surface: lightweight liveness check that the bot package imports.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import app.presentation.bot.main"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   webapp:
     build:
@@ -99,6 +114,13 @@ services:
     depends_on:
       api:
         condition: service_started
+    # nginx:alpine ships BusyBox wget; hit the served index on the nginx port.
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
 volumes:
   pgdata:

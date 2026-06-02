@@ -1,0 +1,65 @@
+# AURUM worker (crash engine + deposit/withdrawal/outbox/reconciliation loops).
+# Single replica + Recreate strategy: the loops are singletons, never run two.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aurum-worker
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: aurum
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aurum
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: aurum
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: ghcr.io/aurum/aurum-backend:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["aurum-worker"]
+          envFrom:
+            - configMapRef:
+                name: aurum-config
+            - secretRef:
+                name: aurum-secrets
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "pgrep -f aurum-worker >/dev/null 2>&1 || pgrep -f app.presentation.worker >/dev/null 2>&1"
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL

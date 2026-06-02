@@ -123,7 +123,16 @@ disallow_incomplete_defs = false
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["pytoniq.*", "pytoniq_core.*", "asgi_lifespan.*", "aiogram.*", "pytest_asyncio.*"]
+# sentry_sdk is an OPTIONAL extra (imported inside a guard, like pytoniq); it is not
+# a declared dependency, so its stubs may be absent — ignore missing imports for it.
+module = [
+    "pytoniq.*",
+    "pytoniq_core.*",
+    "asgi_lifespan.*",
+    "aiogram.*",
+    "pytest_asyncio.*",
+    "sentry_sdk.*",
+]
 ignore_missing_imports = true
 
 # ----------------------------------------------------------------------------

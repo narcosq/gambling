@@ -38,6 +38,11 @@ class UserModel(Base):
     status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)
     referred_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     age_ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # TOTP second factor: the base32 secret is stored sealed at rest (crypto.seal);
+    # ``totp_enabled`` flips true only after the user confirms a code from the
+    # provisioning URI. A pending (un-enabled) secret may exist before that.
+    totp_secret_enc: Mapped[str | None] = mapped_column(Text)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = _ts()
 
 
@@ -208,6 +213,22 @@ class WithdrawalModel(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = _ts()
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WithdrawalAddressModel(Base):
+    """Per-user allow-list of TON addresses approved as withdrawal destinations."""
+
+    __tablename__ = "withdrawal_addresses"
+    __table_args__ = (
+        UniqueConstraint("user_id", "address", name="uq_withdrawal_address_user_addr"),
+        Index("ix_withdrawal_address_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    address: Mapped[str] = mapped_column(String(128), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _ts()
 
 
 class OutboxModel(Base):

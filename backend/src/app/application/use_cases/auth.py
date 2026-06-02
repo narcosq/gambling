@@ -1,10 +1,11 @@
-"""Authentication use cases: Telegram initData → session JWTs, and refresh."""
+"""Authentication use cases: Telegram initData → session JWTs, refresh, and 2FA."""
 
 from __future__ import annotations
 
-from app.application.dto import AuthResult
+from app.application.dto import AuthResult, TwoFactorEnrollment
 from app.application.ports import (
     Clock,
+    SessionActivityStore,
     SessionStore,
     TelegramAuthenticator,
     TokenService,
@@ -12,10 +13,17 @@ from app.application.ports import (
     UnitOfWorkFactory,
 )
 from app.domain import ledger as L
-from app.domain.errors import AuthError
+from app.domain.errors import (
+    AuthError,
+    TwoFactorAlreadyEnabled,
+    TwoFactorInvalid,
+    TwoFactorNotEnrolled,
+)
 from app.domain.fairness import generate_client_seed, generate_server_seed, seed_commitment
 from app.domain.money import Currency, Money
 from app.infrastructure.config import Settings
+from app.infrastructure.totp import generate_secret, provisioning_uri
+from app.infrastructure.totp import verify as totp_verify
 
 
 class AuthService:
@@ -27,6 +35,7 @@ class AuthService:
         tokens: TokenService,
         sessions: SessionStore,
         telegram: TelegramAuthenticator,
+        session_activity: SessionActivityStore | None = None,
     ) -> None:
         self._uow = uow_factory
         self._s = settings
@@ -34,6 +43,7 @@ class AuthService:
         self._tokens = tokens
         self._sessions = sessions
         self._tg = telegram
+        self._activity = session_activity
 
     async def authenticate_telegram(self, init_data: str) -> AuthResult:
         identity = self._tg.validate(init_data)
@@ -71,6 +81,9 @@ class AuthService:
             await uow.commit()
 
         session_id = await self._sessions.create(user.id, self._s.refresh_token_ttl_seconds)
+        # Start (or extend) the responsible-gaming play session on sign-in.
+        if self._activity is not None:
+            await self._activity.touch(user.id, self._clock.now())
         return AuthResult(
             user=user,
             access_token=self._tokens.issue_access(user.id),
@@ -99,6 +112,78 @@ class AuthService:
             refresh_token=self._tokens.issue_refresh(user_id, session_id),
             is_new=False,
         )
+
+
+class TwoFactorService:
+    """Manage a user's TOTP second factor (enroll → enable → disable).
+
+    Enrollment stores a *pending* secret; ``enable`` only flips the flag once the
+    user proves possession by submitting a current code. ``disable`` likewise
+    requires a valid code so a hijacked session cannot silently drop the factor.
+    """
+
+    def __init__(self, uow_factory: UnitOfWorkFactory, settings: Settings, clock: Clock) -> None:
+        self._uow = uow_factory
+        self._s = settings
+        self._clock = clock
+
+    async def enroll(self, user_id: int) -> TwoFactorEnrollment:
+        async with self._uow() as uow:
+            user = await uow.users.get(user_id)
+            if user is None:
+                raise AuthError("user not found")
+            state = await uow.users.get_two_factor(user_id)
+            if state.enabled:
+                raise TwoFactorAlreadyEnabled()
+            secret = generate_secret()
+            await uow.users.set_two_factor_secret(user_id, secret)
+            await uow.audit.record(
+                actor=f"user:{user_id}",
+                action="2fa_enroll",
+                entity="user",
+                entity_id=str(user_id),
+                data={},
+            )
+            await uow.commit()
+        account = user.username or f"user{user_id}"
+        uri = provisioning_uri(secret, account=account, issuer=self._s.totp_issuer)
+        return TwoFactorEnrollment(secret=secret, otpauth_uri=uri)
+
+    async def enable(self, user_id: int, code: str) -> None:
+        async with self._uow() as uow:
+            state = await uow.users.get_two_factor(user_id)
+            if state.enabled:
+                raise TwoFactorAlreadyEnabled()
+            if state.secret is None:
+                raise TwoFactorNotEnrolled()
+            if not totp_verify(state.secret, code, at=self._clock.now().timestamp()):
+                raise TwoFactorInvalid()
+            await uow.users.set_two_factor_enabled(user_id, True)
+            await uow.audit.record(
+                actor=f"user:{user_id}",
+                action="2fa_enable",
+                entity="user",
+                entity_id=str(user_id),
+                data={},
+            )
+            await uow.commit()
+
+    async def disable(self, user_id: int, code: str) -> None:
+        async with self._uow() as uow:
+            state = await uow.users.get_two_factor(user_id)
+            if not state.enabled or state.secret is None:
+                raise TwoFactorNotEnrolled()
+            if not totp_verify(state.secret, code, at=self._clock.now().timestamp()):
+                raise TwoFactorInvalid()
+            await uow.users.set_two_factor_enabled(user_id, False)
+            await uow.audit.record(
+                actor=f"user:{user_id}",
+                action="2fa_disable",
+                entity="user",
+                entity_id=str(user_id),
+                data={},
+            )
+            await uow.commit()
 
 
 async def _resolve_referrer(uow: UnitOfWork, start_param: str | None) -> int | None:

@@ -1,0 +1,30 @@
+AURUM has been deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Images:
+  backend: {{ include "aurum.backend.image" . }}
+  web:     {{ include "aurum.web.image" . }}
+
+Environment: AURUM_ENV={{ .Values.env }}
+
+{{- if .Values.ingress.enabled }}
+
+Public URL:
+  https://{{ .Values.ingress.host }}        (Mini App + API behind one host)
+  API health: https://{{ .Values.ingress.host }}/health
+  API ready:  https://{{ .Values.ingress.host }}/ready
+{{- else }}
+
+Ingress is disabled. Port-forward to reach the services:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aurum.componentFullname" (dict "ctx" . "component" "web") }} 8080:{{ .Values.web.service.port }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "aurum.componentFullname" (dict "ctx" . "component" "api") }} 8000:{{ .Values.api.service.port }}
+{{- end }}
+
+{{- if not .Values.secret.create }}
+
+NOTE: secret.create=false — this release consumes the pre-existing Secret
+"{{ .Values.secret.existingSecret }}". Make sure it exists in namespace
+"{{ .Release.Namespace }}" with the required AURUM_* keys, or pods will not start.
+{{- end }}
+
+Check rollout:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}

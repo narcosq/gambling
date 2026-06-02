@@ -21,6 +21,7 @@ from typing import Any
 from app.domain.fairness import generate_server_seed, seed_commitment
 from app.domain.games.crash import compute_crash_point
 from app.domain.money import Currency, Money
+from app.infrastructure import metrics
 from app.infrastructure.container import Container
 from app.infrastructure.logging import get_logger
 
@@ -124,6 +125,7 @@ class CrashEngine:
             elapsed = self._monotonic() - t0
             m = multiplier_at(elapsed, self._s.crash_growth_rate)
             if m >= crash_point:
+                metrics.observe_crash_round(elapsed)
                 break
             await self._publish({"type": "tick", "round_id": round_id, "multiplier": str(m)})
 

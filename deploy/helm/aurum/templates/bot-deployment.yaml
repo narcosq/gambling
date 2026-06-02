@@ -1,0 +1,55 @@
+{{- $component := "bot" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "aurum.componentFullname" (dict "ctx" . "component" $component) }}
+  labels:
+    {{- include "aurum.componentLabels" (dict "ctx" . "component" $component) | nindent 4 }}
+spec:
+  replicas: {{ .Values.bot.replicaCount }}
+  # Telegram long-polling must not run concurrently; never roll two pods at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "aurum.componentSelectorLabels" (dict "ctx" . "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aurum.componentLabels" (dict "ctx" . "component" $component) | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "aurum.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "aurum.backend.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: bot
+          image: {{ include "aurum.backend.image" . }}
+          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          command: {{ toYaml .Values.bot.command | nindent 12 }}
+          envFrom:
+            {{- include "aurum.backend.envFrom" . | nindent 12 }}
+          livenessProbe:
+            {{- toYaml .Values.bot.livenessProbe | nindent 12 }}
+          resources:
+            {{- toYaml .Values.bot.resources | nindent 12 }}
+          securityContext:
+            {{- include "aurum.container.securityContext" . | nindent 12 }}
+      {{- with .Values.bot.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.bot.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.bot.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

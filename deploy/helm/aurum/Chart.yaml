@@ -1,0 +1,29 @@
+apiVersion: v2
+name: aurum
+description: |
+  AURUM — Telegram Mini App crypto casino (TON/USDT, provably fair, double-entry ledger).
+  Deploys the api/bot/worker backend processes, the static nginx Mini App, and
+  optionally in-cluster Postgres 16 + Redis 7. Use a managed Postgres/Redis in prod
+  by disabling the bundled subcharts and pointing the connection URLs at them.
+type: application
+
+# Chart version — bump on any template/values change.
+version: 1.0.0
+
+# The application version (matches backend pyproject [project].version). The default
+# image tag falls back to this when image.tag is empty.
+appVersion: "1.0.0"
+
+keywords:
+  - aurum
+  - telegram
+  - casino
+  - ton
+  - fastapi
+
+maintainers:
+  - name: AURUM
+
+# Postgres/Redis are templated directly in this chart (templates/postgres-*.yaml,
+# templates/redis-*.yaml) and toggled via .Values.postgres.enabled /
+# .Values.redis.enabled, so no external subchart dependencies are required.

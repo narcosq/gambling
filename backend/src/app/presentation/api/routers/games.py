@@ -7,7 +7,9 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 
+from app.application.dto import BetResult
 from app.domain.money import Currency, Money
+from app.infrastructure import metrics
 from app.presentation.api.deps import ContainerDep, IdempotencyKey, UserId, rate_limit_bet
 from app.presentation.api.schemas import (
     CoinflipBet,
@@ -29,6 +31,13 @@ def _key(idem: str | None) -> str:
     return idem or uuid4().hex
 
 
+def _observe(result: BetResult) -> dict[str, object]:
+    """Record bet/payout metrics, then serialize. Bounded label: game name only."""
+    metrics.observe_bet(result.game)
+    metrics.observe_payout(result.payout)
+    return bet_json(result)
+
+
 @router.post("/dice/bet")
 async def dice_bet(
     req: DiceBet, user_id: UserId, container: ContainerDep, idem: IdempotencyKey
@@ -40,7 +49,7 @@ async def dice_bet(
         params={"target": req.target, "direction": req.direction},
         idempotency_key=_key(idem),
     )
-    return bet_json(result)
+    return _observe(result)
 
 
 @router.post("/coinflip/bet")
@@ -54,7 +63,7 @@ async def coinflip_bet(
         params={"side": req.side},
         idempotency_key=_key(idem),
     )
-    return bet_json(result)
+    return _observe(result)
 
 
 @router.post("/plinko/bet")
@@ -68,7 +77,7 @@ async def plinko_bet(
         params={"rows": req.rows, "risk": req.risk},
         idempotency_key=_key(idem),
     )
-    return bet_json(result)
+    return _observe(result)
 
 
 @router.post("/roulette/bet")
@@ -84,7 +93,7 @@ async def roulette_bet(
         params=params,
         idempotency_key=_key(idem),
     )
-    return bet_json(result)
+    return _observe(result)
 
 
 @router.post("/slots/spin")
@@ -98,7 +107,7 @@ async def slots_spin(
         params={},
         idempotency_key=_key(idem),
     )
-    return bet_json(result)
+    return _observe(result)
 
 
 # --- mines (stateful) -------------------------------------------------------

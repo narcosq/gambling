@@ -14,7 +14,7 @@ import pytest
 
 from app.domain.entities import WithdrawalStatus
 from app.domain.money import Currency, Money
-from app.presentation.worker.workers import _process_one
+from app.presentation.worker.workers import _confirm_one, _process_one
 from tests.application.test_wallet_uc import _ContainerShim
 
 pytestmark = pytest.mark.asyncio
@@ -75,11 +75,13 @@ async def test_full_happy_path(
         multiplier=Decimal("1.50"),
     )
 
-    # 6. withdraw → processor finalizes on-chain
+    # 6. withdraw → processor broadcasts, confirmer finalizes on-chain
     result = await wiring.wallet.request_withdrawal(
         user_id=uid, to_address=VALID_ADDR, amount=Money.of("50", USDT), idempotency_key="e2e-wd"
     )
-    await _process_one(_ContainerShim(wiring), result.id)  # type: ignore[arg-type]
+    shim = _ContainerShim(wiring)
+    await _process_one(shim, result.id)  # type: ignore[arg-type]
+    await _confirm_one(shim, result.id)  # type: ignore[arg-type]
     w = await wiring.uowf().withdrawals.get(result.id)
     assert w.status == WithdrawalStatus.CONFIRMED
 

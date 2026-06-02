@@ -1,0 +1,67 @@
+# Non-secret backend configuration (AURUM_* env vars, Pydantic env_prefix=AURUM_).
+# Secret values live in 03-secret.example.yaml. Edit the public URLs / TON network
+# for your environment before applying.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aurum-config
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+data:
+  # --- environment ---
+  AURUM_ENV: "prod"
+  AURUM_LOG_LEVEL: "INFO"
+  AURUM_LOG_JSON: "true"
+
+  # --- database / redis (in-cluster services defined in 10-/11-) ---
+  # NOTE: AURUM_DATABASE_URL is NOT set here — it carries the Postgres password,
+  # so it is provided by the Secret (aurum-secrets) instead. Redis has no auth in
+  # the in-cluster default, so its URL is safe to keep in the ConfigMap.
+  AURUM_REDIS_URL: "redis://aurum-redis:6379/0"
+
+  # --- auth ---
+  AURUM_ACCESS_TOKEN_TTL_SECONDS: "900"
+  AURUM_REFRESH_TOKEN_TTL_SECONDS: "2592000"
+  AURUM_INITDATA_MAX_AGE_SECONDS: "86400"
+  AURUM_ALLOW_INSECURE_TELEGRAM_AUTH: "false"
+
+  # --- web / mini app ---
+  AURUM_WEBAPP_URL: "https://app.aurum.example.com"
+  AURUM_CORS_ORIGINS: "https://app.aurum.example.com"
+  AURUM_BOT_USERNAME: "aurum_casino_bot"
+
+  # --- TON / wallet ---
+  AURUM_TON_NETWORK: "mainnet"
+  AURUM_TON_API_URL: "https://toncenter.com/api/v2"
+  AURUM_HOT_WALLET_ADDRESS: "EQAaurumHotWalletAddressPlaceholder000000000000000000"
+  AURUM_USDT_JETTON_MASTER: "EQUSDTjettonMasterPlaceholder000000000000000000000000"
+  AURUM_DEPOSIT_CONFIRMATIONS: "12"
+  AURUM_WITHDRAWAL_CONFIRMATIONS: "12"
+  AURUM_MIN_DEPOSIT: "1"
+  AURUM_MIN_WITHDRAWAL: "10"
+  AURUM_WITHDRAWAL_FEE: "1"
+  AURUM_WITHDRAWAL_REVIEW_THRESHOLD: "1000"
+  AURUM_WITHDRAWAL_DAILY_BUDGET: "50000"
+
+  # --- gameplay limits ---
+  AURUM_SIGNUP_BONUS: "100"
+  AURUM_MIN_BET: "0.10"
+  AURUM_MAX_BET: "1000"
+
+  # --- crash engine ---
+  AURUM_CRASH_BETTING_SECONDS: "6"
+  AURUM_CRASH_TICK_MS: "100"
+  AURUM_CRASH_GROWTH_RATE: "0.12"
+  AURUM_CRASH_SETTLE_SECONDS: "3"
+
+  # --- responsible gaming ---
+  AURUM_REALITY_CHECK_MINUTES: "60"
+
+  # --- rate limiting ---
+  AURUM_RATE_LIMIT_AUTH_PER_MIN: "30"
+  AURUM_RATE_LIMIT_BET_PER_MIN: "120"
+  AURUM_RATE_LIMIT_WITHDRAW_PER_MIN: "10"
+
+  # --- observability ---
+  AURUM_METRICS_ENABLED: "true"

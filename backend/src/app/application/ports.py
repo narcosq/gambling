@@ -18,7 +18,9 @@ from app.application.dto import (
     HistoryEntry,
     LeaderboardEntry,
     TxView,
+    WithdrawalAddressView,
 )
+from app.domain.aml import WithdrawalVelocity
 from app.domain.entities import (
     DepositStatus,
     User,
@@ -60,14 +62,107 @@ class IdempotencyStore(Protocol):
     async def put(self, scope: str, key: str, response: str, ttl: int) -> None: ...
 
 
+class CursorStore(Protocol):
+    """Durable integer cursor for incremental pollers (e.g. the deposit watcher's
+    ``since_lt``). Survives process restarts so polling never re-scans from zero."""
+
+    async def get_int(self, key: str) -> int | None: ...
+    async def set_int(self, key: str, value: int) -> None: ...
+
+
 class RateLimiter(Protocol):
     async def allow(self, key: str, limit: int, window_seconds: int) -> bool: ...
+    async def allow_ip(self, scope: str, ip: str, limit: int, window_seconds: int) -> bool: ...
 
 
 class SessionStore(Protocol):
     async def create(self, user_id: int, ttl: int) -> str: ...
     async def is_valid(self, user_id: int, session_id: str) -> bool: ...
     async def revoke(self, user_id: int, session_id: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SessionActivity:
+    """A user's *continuous* play session, projected from the activity store.
+
+    ``minutes`` is whole minutes since the session started; ``minutes_since_reminder``
+    is whole minutes since the last reality-check reminder was sent (or since the
+    session started if none has been sent yet). Both are ``0`` when there is no live
+    session.
+    """
+
+    user_id: int
+    minutes: int
+    minutes_since_reminder: int
+
+
+class SessionActivityStore(Protocol):
+    """Tracks responsible-gaming session time + reality-check reminders (Redis-backed).
+
+    A session is a window of continuous activity: it starts on the first ``touch``
+    and ends when the user is idle past an inactivity gap (a later ``touch`` then
+    begins a fresh session). This is the source of truth for ``session_minutes_today``
+    and for the reality-check worker; it is deliberately *not* the auth session.
+    """
+
+    async def touch(self, user_id: int, now: datetime) -> None:
+        """Record activity now: start a session if none/idle, else extend it."""
+        ...
+
+    async def session_minutes(self, user_id: int, now: datetime) -> int:
+        """Whole minutes of the user's current continuous session (``0`` if none)."""
+        ...
+
+    async def active_sessions(self, now: datetime) -> list[SessionActivity]:
+        """All users with a live (non-idle) session, with reminder bookkeeping."""
+        ...
+
+    async def mark_reality_check(self, user_id: int, now: datetime) -> None:
+        """Reset the reality-check reminder clock for the user to ``now``."""
+        ...
+
+
+class GameFlags(Protocol):
+    """Fast operator kill-switch lookup consulted on the hot bet path.
+
+    Fail-open: a backing-store error must read as *enabled* so a transient Redis
+    blip never takes the whole product offline.
+    """
+
+    async def is_game_enabled(self, game: str) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorConfig:
+    """Operator-tunable runtime config: per-game kill switches + limit overrides.
+
+    ``disabled_games`` is the set of games currently switched off. ``limits`` carries
+    optional global overrides (``min_bet``/``max_bet``/``max_withdrawal``) as
+    ``Decimal`` — absent keys fall back to the static :class:`Settings` defaults.
+    """
+
+    disabled_games: tuple[str, ...]
+    limits: dict[str, Decimal]
+    withdrawals_halted: bool
+
+
+class OperatorConfigStore(Protocol):
+    """Durable operator controls (Redis-backed): kill switches, limits, breaker."""
+
+    async def get_config(self) -> OperatorConfig: ...
+    async def set_game_enabled(self, game: str, enabled: bool) -> bool: ...
+    async def is_game_enabled(self, game: str) -> bool: ...
+    async def set_limit(self, name: str, value: Decimal | None) -> None: ...
+    async def get_limits(self) -> dict[str, Decimal]: ...
+    async def halt_withdrawals(self, reason: str) -> None:
+        """Trip the withdrawals circuit-breaker (idempotent)."""
+        ...
+
+    async def clear_withdrawals_halt(self) -> None:
+        """Clear the withdrawals circuit-breaker flag."""
+        ...
+
+    async def withdrawals_halted(self) -> bool: ...
 
 
 class PubSub(Protocol):
@@ -88,6 +183,9 @@ class IncomingTransfer:
     memo: str | None
     confirmations: int
     sender: str | None
+    # Logical time of the on-chain transaction. The watcher persists the max ``lt``
+    # seen as a cursor and passes it back as ``since_lt``. ``None`` for fakes.
+    lt: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +210,14 @@ class TonPort(Protocol):
 
 
 # --- repositories -----------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class TwoFactorState:
+    """A user's TOTP second-factor state. ``secret`` is plaintext (already opened)."""
+
+    secret: str | None
+    enabled: bool
+
+
 class UserRepository(Protocol):
     async def get(self, user_id: int) -> User | None: ...
     async def get_by_telegram_id(self, telegram_id: int) -> User | None: ...
@@ -120,6 +226,14 @@ class UserRepository(Protocol):
     ) -> User: ...
     async def set_status(self, user_id: int, status: UserStatus) -> None: ...
     async def set_age_ack(self, user_id: int, when: datetime) -> None: ...
+    async def get_two_factor(self, user_id: int) -> TwoFactorState: ...
+    async def set_two_factor_secret(self, user_id: int, secret: str) -> None:
+        """Store a *pending* (not-yet-enabled) TOTP secret, sealed at rest."""
+        ...
+
+    async def set_two_factor_enabled(self, user_id: int, enabled: bool) -> None:
+        """Flip the enabled flag. Disabling also clears the stored secret."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +388,9 @@ class DepositRow:
     amount: Money
     confirmations: int
     status: DepositStatus
+    # When the transfer was first detected — used to age out stale pending rows
+    # for reorg/orphan handling. ``None`` for fakes that do not track time.
+    detected_at: datetime | None = None
 
 
 class DepositRepository(Protocol):
@@ -283,7 +400,19 @@ class DepositRepository(Protocol):
     ) -> tuple[DepositRow, bool]: ...
     async def set_confirmations(self, tx_hash: str, confirmations: int) -> None: ...
     async def mark_credited(self, deposit_id: int) -> None: ...
+    async def mark_orphaned(self, deposit_id: int) -> None:
+        """Mark a never-credited, no-longer-confirmable deposit as ORPHANED (reorg)."""
+        ...
+
+    async def mark_flagged(self, deposit_id: int) -> None:
+        """Hold a confirmed deposit back from crediting (RG limit breach)."""
+        ...
+
     async def pending(self) -> list[DepositRow]: ...
+    async def stale_pending(self, older_than: datetime) -> list[DepositRow]:
+        """Detected/confirmed (never credited) deposits first seen before ``older_than``."""
+        ...
+
     async def find_user_by_memo(self, memo: str) -> int | None: ...
     async def list_for_user(self, user_id: int, limit: int) -> list[TxView]: ...
 
@@ -298,6 +427,9 @@ class WithdrawalRow:
     status: WithdrawalStatus
     tx_hash: str | None
     idempotency_key: str
+    # When the withdrawal was requested — used to time out stuck BROADCAST rows.
+    # ``None`` for fakes that do not track time.
+    created_at: datetime | None = None
 
 
 class WithdrawalRepository(Protocol):
@@ -320,6 +452,36 @@ class WithdrawalRepository(Protocol):
     async def in_flight(self) -> list[WithdrawalRow]: ...
     async def list_for_user(self, user_id: int, limit: int) -> list[TxView]: ...
     async def daily_total(self, since: datetime, currency: Currency) -> Money: ...
+    async def recent_velocity(
+        self, user_id: int, since: datetime, currency: Currency
+    ) -> WithdrawalVelocity:
+        """Count + summed value of a user's non-refunded withdrawals since ``since``.
+
+        Drives the AML velocity control. Excludes ``failed``/``refunded`` rows so a
+        bounced attempt does not inflate a user's apparent velocity.
+        """
+        ...
+
+
+class WithdrawalAddressRepository(Protocol):
+    """Per-user allow-list of approved withdrawal destination addresses."""
+
+    async def add_address(
+        self, user_id: int, address: str, label: str | None
+    ) -> WithdrawalAddressView:
+        """Add (or return the existing) allow-listed address for the user."""
+        ...
+
+    async def list_addresses(self, user_id: int) -> list[WithdrawalAddressView]: ...
+    async def remove_address(self, user_id: int, address_id: int) -> bool:
+        """Delete an address by id; returns ``True`` iff a row was removed."""
+        ...
+
+    async def is_allowed(self, user_id: int, address: str) -> bool:
+        """True if ``address`` is allow-listed (or the user has no allow-list)."""
+        ...
+
+    async def count(self, user_id: int) -> int: ...
 
 
 class OutboxRepository(Protocol):
@@ -358,6 +520,7 @@ class UnitOfWork(Protocol):
     crash: CrashRepository
     deposits: DepositRepository
     withdrawals: WithdrawalRepository
+    withdrawal_addresses: WithdrawalAddressRepository
     outbox: OutboxRepository
     rg: RGRepository
     audit: AuditRepository

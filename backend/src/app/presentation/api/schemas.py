@@ -18,7 +18,9 @@ from app.application.dto import (
     MeView,
     MinesState,
     SeedView,
+    TwoFactorEnrollment,
     TxView,
+    WithdrawalAddressView,
     WithdrawalResult,
 )
 from app.domain.entities import User
@@ -89,6 +91,17 @@ class VerifyReq(BaseModel):
 class WithdrawReq(BaseModel):
     to_address: str
     amount: str
+    # Required only when the user has 2FA enabled; otherwise ignored.
+    two_factor_code: str | None = None
+
+
+class TwoFactorCodeReq(BaseModel):
+    code: str = Field(min_length=6, max_length=10)
+
+
+class WithdrawalAddressReq(BaseModel):
+    address: str
+    label: str | None = Field(default=None, max_length=64)
 
 
 class RGLimitsReq(BaseModel):
@@ -213,6 +226,19 @@ def withdrawal_json(w: WithdrawalResult) -> dict[str, Any]:
         "receive": money_str(w.receive),
         "balance": money_str(w.balance),
         "review": w.review,
+    }
+
+
+def two_factor_enrollment_json(e: TwoFactorEnrollment) -> dict[str, Any]:
+    return {"secret": e.secret, "otpauth_uri": e.otpauth_uri}
+
+
+def withdrawal_address_json(a: WithdrawalAddressView) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "address": a.address,
+        "label": a.label,
+        "created_at": a.created_at.isoformat(),
     }
 
 

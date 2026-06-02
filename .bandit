@@ -1,0 +1,28 @@
+# Bandit configuration for AURUM (YAML form, passed via `bandit -c .bandit`).
+# Bandit is a Python AST SAST scanner. In CI we invoke it as:
+#
+#   bandit -c ../.bandit -r src --severity-level medium --confidence-level medium
+#
+# (run from the backend/ dir, scanning the shipped application source). Tests,
+# generated Alembic migrations, and the virtualenv are excluded so their
+# legitimate asserts / throwaway fixtures don't drown out real findings.
+#
+# Only valid bandit YAML config keys are used here (`exclude_dirs`, `skips`,
+# `tests`); target paths and recursion are supplied on the CLI.
+
+# Directories excluded from scanning. Tests intentionally use asserts and
+# throwaway secrets; Alembic migrations are generated; .venv/scripts are
+# tooling/third-party (covered by pip-audit/Trivy instead).
+exclude_dirs:
+  - "/tests/"
+  - "/alembic/"
+  - "/.venv/"
+  - "/scripts/"
+  - "/node_modules/"
+
+# Do NOT blanket-skip checks. Leaving `skips` empty keeps the full, highest-
+# signal default ruleset active for application code (hardcoded passwords, weak
+# crypto, shell injection, unsafe yaml/pickle, requests without timeout, etc.).
+# Severity/confidence gating is applied on the CLI (`--severity-level medium
+# --confidence-level medium`) so the build fails on medium+ real issues.
+skips: []

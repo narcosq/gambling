@@ -24,6 +24,11 @@ REGISTRY: dict[str, GameSpec] = {
 }
 
 
+#: Every playable game name, including the engine-driven crash game. Operator
+#: kill-switch toggles validate against this set.
+KNOWN_GAMES: frozenset[str] = frozenset(REGISTRY) | {"crash"}
+
+
 def get_spec(game: str) -> GameSpec:
     from app.domain.errors import InvalidBet
 
@@ -37,6 +42,7 @@ def get_spec(game: str) -> GameSpec:
 
 
 __all__ = [
+    "KNOWN_GAMES",
     "REGISTRY",
     "GameOutcome",
     "GameSpec",

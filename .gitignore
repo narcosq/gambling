@@ -2,6 +2,11 @@
 .env
 *.pem
 *.key
+# real SOPS-encrypted secrets (the *.example.yaml templates ARE tracked)
+deploy/secrets/secrets.enc.yaml
+!deploy/secrets/secrets.enc.example.yaml
+# private age key used to decrypt SOPS files
+deploy/secrets/age.key
 
 # python
 __pycache__/

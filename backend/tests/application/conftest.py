@@ -9,7 +9,7 @@ import pytest
 
 from app.application.use_cases.account import AccountService
 from app.application.use_cases.admin import AdminService
-from app.application.use_cases.auth import AuthService
+from app.application.use_cases.auth import AuthService, TwoFactorService
 from app.application.use_cases.crash import CrashBetService
 from app.application.use_cases.deposits import DepositService
 from app.application.use_cases.fairness import FairnessService
@@ -20,7 +20,14 @@ from app.application.use_cases.wallet import WalletService
 from app.infrastructure.config import Settings
 from app.infrastructure.security import JWTTokenService, TelegramInitDataValidator
 from app.infrastructure.ton.fake import FakeTonAdapter
-from tests.fakes import FakeClock, FakeDB, FakeSessionStore, FakeUoWFactory
+from tests.fakes import (
+    FakeClock,
+    FakeDB,
+    FakeOperatorConfig,
+    FakeSessionActivityStore,
+    FakeSessionStore,
+    FakeUoWFactory,
+)
 
 
 @pytest.fixture
@@ -49,6 +56,11 @@ def wiring(
 ) -> SimpleNamespace:
     uowf = FakeUoWFactory(db, clock)
     sessions = FakeSessionStore()
+    activity = FakeSessionActivityStore(
+        idle_timeout=settings.session_idle_timeout_seconds,
+        max_minutes=settings.session_max_minutes,
+    )
+    operator_config = FakeOperatorConfig()
     tokens = JWTTokenService(settings)
     telegram = TelegramInitDataValidator(settings, clock)  # type: ignore[arg-type]
     return SimpleNamespace(
@@ -59,16 +71,19 @@ def wiring(
         uowf=uowf,
         tokens=tokens,
         sessions=sessions,
-        auth=AuthService(uowf, settings, clock, tokens, sessions, telegram),
-        account=AccountService(uowf, clock),
-        games=GameService(uowf, settings, clock),
+        activity=activity,
+        operator_config=operator_config,
+        auth=AuthService(uowf, settings, clock, tokens, sessions, telegram, activity),
+        two_factor=TwoFactorService(uowf, settings, clock),
+        account=AccountService(uowf, clock, activity),
+        games=GameService(uowf, settings, clock, activity, game_flags=operator_config),
         fairness=FairnessService(uowf, clock),
         wallet=WalletService(uowf, settings, clock, ton, sessions),
         rg=RGService(uowf, clock),
         social=SocialService(uowf),
-        crash_bets=CrashBetService(uowf, settings, clock),
-        deposits=DepositService(uowf, settings, clock),
-        admin=AdminService(uowf, clock),
+        crash_bets=CrashBetService(uowf, settings, clock, activity),
+        deposits=DepositService(uowf, settings, clock, ton),
+        admin=AdminService(uowf, clock, operator_config=operator_config),
     )
 
 

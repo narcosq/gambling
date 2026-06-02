@@ -1,0 +1,165 @@
+# =============================================================================
+# AURUM — scheduled PostgreSQL backup CronJob.
+#
+# Runs `pg_dump` (custom format) on a schedule and writes a timestamped artifact
+# to a PersistentVolume (default) and, optionally, to an object store (S3-style)
+# when BACKUP_S3_URI + AWS creds are supplied. Mirrors scripts/backup.sh; uses a
+# plain postgres:16-alpine image so pg_dump matches the server major version.
+#
+# Apply order: namespace (00-) + secrets (03-) must exist first. Then:
+#   kubectl apply -f deploy/k8s/backup-cronjob.yaml
+#
+# Restore drill (see docs/RUNBOOK.md): copy an artifact out of the PVC (e.g. via a
+# debug pod that mounts aurum-backups) and feed it to scripts/restore.sh against a
+# scratch database.
+#
+# NOTE: this backs up the AUTHORITATIVE store (Postgres / the ledger). Redis is
+# non-authoritative (sessions, rate-limit buckets, idempotency cache) and is
+# snapshotted by scripts/backup.sh for ops convenience, not for correctness; it
+# is intentionally omitted from the scheduled job to keep RBAC minimal.
+# =============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: aurum-backups
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+    app.kubernetes.io/component: backup
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      # Sized for ~RETENTION_DAYS of daily logical dumps. Adjust per data volume.
+      storage: 20Gi
+  # storageClassName: <your-class>   # uncomment/set for your cluster
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aurum-postgres-backup
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+    app.kubernetes.io/component: backup
+spec:
+  # 03:15 UTC daily — low-traffic window. Adjust to your timezone/load profile.
+  schedule: "15 3 * * *"
+  # UTC keeps timestamps consistent with the artifact directory names.
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid          # never overlap two backups
+  startingDeadlineSeconds: 600       # if the controller was down, still try within 10m
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aurum
+        app.kubernetes.io/component: backup
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600     # a backup must finish within an hour
+      ttlSecondsAfterFinished: 172800 # GC finished jobs after 2 days
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: aurum
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: aurum
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001             # so the non-root user can write the PVC
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              # Env pulled from the same Secret the app uses. AURUM_DATABASE_URL
+              # carries host/user/password/db; we parse it the same way backup.sh
+              # does. PGPASSWORD is set from it for pg_dump.
+              env:
+                - name: AURUM_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: aurum-secrets
+                      key: AURUM_DATABASE_URL
+                - name: BACKUP_DIR
+                  value: "/backups"
+                - name: RETENTION_DAYS
+                  value: "14"
+                # --- optional object-store offsite copy (placeholder) ---
+                # Uncomment and supply creds via the Secret to push artifacts to
+                # S3/GCS/R2. Without these the backup stays on the PVC only.
+                # - name: BACKUP_S3_URI
+                #   value: "s3://my-aurum-backups/postgres"
+                # - name: AWS_ACCESS_KEY_ID
+                #   valueFrom: { secretKeyRef: { name: aurum-backup-s3, key: AWS_ACCESS_KEY_ID } }
+                # - name: AWS_SECRET_ACCESS_KEY
+                #   valueFrom: { secretKeyRef: { name: aurum-backup-s3, key: AWS_SECRET_ACCESS_KEY } }
+                # - name: AWS_DEFAULT_REGION
+                #   value: "us-east-1"
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  # Parse AURUM_DATABASE_URL -> PG* (strip +driver, creds, host).
+                  url="$AURUM_DATABASE_URL"
+                  rest="${url#*://}"; creds="${rest%@*}"; hostpart="${rest#*@}"
+                  hostport="${hostpart%%/*}"; db="${hostpart#*/}"; db="${db%%\?*}"
+                  PGUSER="${creds%%:*}"; PGPASSWORD="${creds#*:}"
+                  PGHOST="${hostport%%:*}"
+                  case "$hostport" in *:*) PGPORT="${hostport#*:}" ;; *) PGPORT=5432 ;; esac
+                  export PGUSER PGPASSWORD PGHOST PGPORT
+                  TS="$(date -u +%Y%m%dT%H%M%SZ)"
+                  DEST="$BACKUP_DIR/$TS"
+                  mkdir -p "$DEST"
+                  echo "[backup] pg_dump $PGUSER@$PGHOST:$PGPORT/$db -> $DEST/postgres.dump"
+                  pg_dump --format=custom --compress=9 --no-owner --no-privileges \
+                    --file="$DEST/postgres.dump" "$db"
+                  # checksum + manifest
+                  ( cd "$DEST" && sha256sum postgres.dump > SHA256SUMS )
+                  {
+                    echo "AURUM postgres backup"
+                    echo "created_utc: $TS"
+                    echo "db: $PGUSER@$PGHOST:$PGPORT/$db"
+                    echo "size_bytes: $(wc -c < "$DEST/postgres.dump")"
+                  } > "$DEST/MANIFEST.txt"
+                  # optional offsite copy
+                  if [ -n "${BACKUP_S3_URI:-}" ] && command -v aws >/dev/null 2>&1; then
+                    echo "[backup] uploading to ${BACKUP_S3_URI%/}/$TS/"
+                    aws s3 cp --recursive "$DEST" "${BACKUP_S3_URI%/}/$TS/" || echo "[backup] WARN: upload failed"
+                  fi
+                  # retention prune (only our timestamped dirs)
+                  find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' \
+                    -mtime "+${RETENTION_DAYS}" -prune -exec rm -rf {} + 2>/dev/null || true
+                  echo "[backup] DONE: $DEST"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: aurum-backups
+            - name: tmp
+              emptyDir: {}

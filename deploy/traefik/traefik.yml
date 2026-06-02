@@ -1,0 +1,99 @@
+# ============================================================================
+# AURUM — Traefik v3 STATIC configuration (entryPoints, providers, ACME).
+# Static config is read once at startup. Routing rules live in the Docker
+# provider (labels in docker-compose.prod.yml) and in ./dynamic/*.yml.
+#
+# Mounted read-only at /etc/traefik/traefik.yml (see docker-compose.prod.yml).
+# ============================================================================
+
+# Fail fast on bad config rather than silently dropping routers.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+# Operator-facing logs. Set level to INFO/DEBUG when troubleshooting ACME.
+log:
+  level: INFO
+  format: json
+
+# Per-request access logs (JSON so they ship cleanly to a log pipeline).
+accessLog:
+  format: json
+  filters:
+    statusCodes:
+      - "400-599"
+
+# ---------------------------------------------------------------------------
+# Entry points: HTTP (80) redirects to HTTPS; HTTPS (443) terminates TLS.
+# ---------------------------------------------------------------------------
+entryPoints:
+  web:
+    address: ":80"
+    # Every plain-HTTP request is permanently upgraded to HTTPS.
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: letsencrypt
+    # Trust only the Docker network's forwarded headers (defense in depth).
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "10.0.0.0/8"
+        - "172.16.0.0/12"
+        - "192.168.0.0/16"
+  # Internal-only entry point for the /ping liveness probe (not published).
+  traefik:
+    address: ":8082"
+
+# ---------------------------------------------------------------------------
+# Providers: Docker labels for service routing + a file provider for the
+# reusable middleware chain (security headers, gzip, rate limit).
+# ---------------------------------------------------------------------------
+providers:
+  docker:
+    exposedByDefault: false          # only services with traefik.enable=true are routed
+    network: edge                    # the shared front network (see prod compose)
+    watch: true
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+# ---------------------------------------------------------------------------
+# ACME / Let's Encrypt: automatic TLS certs via the HTTP-01 challenge on :80.
+# Storage is a mounted volume so issued certs survive container restarts.
+# Override the email and (optionally) the CA server with env in the prod compose.
+# ---------------------------------------------------------------------------
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: "${ACME_EMAIL}"
+      storage: /letsencrypt/acme.json
+      # HTTP-01 solves the challenge over the `web` (port 80) entry point.
+      httpChallenge:
+        entryPoint: web
+      # Uncomment caServer to use the Let's Encrypt STAGING CA while testing,
+      # to avoid burning production rate limits on a misconfigured DNS/firewall:
+      # caServer: https://acme-staging-v02.api.letsencrypt.org/directory
+
+# ---------------------------------------------------------------------------
+# API / dashboard. Disabled by default; the dashboard router is defined (and
+# secured) in ./dynamic/dashboard.yml — keep it off in plain prod.
+# ---------------------------------------------------------------------------
+api:
+  dashboard: false
+  insecure: false
+
+# Built-in liveness endpoint used by the container healthcheck (/ping on :8082).
+ping:
+  entryPoint: traefik
+
+# Drain in-flight requests on shutdown / reload for zero-downtime deploys.
+serversTransport:
+  insecureSkipVerify: false

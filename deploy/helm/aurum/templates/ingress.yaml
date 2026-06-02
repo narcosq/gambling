@@ -1,0 +1,46 @@
+{{- if .Values.ingress.enabled -}}
+{{- $apiSvc := include "aurum.componentFullname" (dict "ctx" . "component" "api") -}}
+{{- $webSvc := include "aurum.componentFullname" (dict "ctx" . "component" "web") -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "aurum.fullname" . }}
+  labels:
+    {{- include "aurum.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- /* API-bound prefixes first so they win over the web catch-all. */}}
+          {{- range .Values.ingress.apiPaths }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $apiSvc }}
+                port:
+                  number: {{ $.Values.api.service.port }}
+          {{- end }}
+          {{- /* Everything else → static Mini App. */}}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $webSvc }}
+                port:
+                  number: {{ .Values.web.service.port }}
+{{- end }}

@@ -12,10 +12,18 @@ from datetime import timedelta
 from decimal import Decimal
 
 from app.application.dto import BetResult, FairnessRef, MinesState
-from app.application.ports import Clock, RoundRow, UnitOfWork, UnitOfWorkFactory
+from app.application.ports import (
+    Clock,
+    GameFlags,
+    RoundRow,
+    SessionActivityStore,
+    UnitOfWork,
+    UnitOfWorkFactory,
+)
 from app.domain import ledger as L
 from app.domain.entities import RoundStatus
 from app.domain.errors import (
+    GameDisabled,
     InvalidBet,
     RoundAlreadySettled,
     RoundNotFound,
@@ -24,20 +32,37 @@ from app.domain.fairness import SeedPair
 from app.domain.games import get_spec
 from app.domain.games.mines import GRID, MinesParams, mine_positions, multiplier_after
 from app.domain.money import Currency, Money
-from app.domain.responsible_gaming import check_bet
+from app.domain.responsible_gaming import check_bet, check_session_minutes
 from app.infrastructure.config import Settings
 
 _DAY = timedelta(days=1)
 
 
 class GameService:
-    def __init__(self, uow_factory: UnitOfWorkFactory, settings: Settings, clock: Clock) -> None:
+    def __init__(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        settings: Settings,
+        clock: Clock,
+        session_activity: SessionActivityStore | None = None,
+        *,
+        game_flags: GameFlags | None = None,
+    ) -> None:
         self._uow = uow_factory
         self._s = settings
         self._clock = clock
+        self._activity = session_activity
+        self._flags = game_flags
         self._cur = Currency.USDT
 
     # --- shared guards ------------------------------------------------------
+    async def _guard_game_enabled(self, game: str) -> None:
+        """Refuse new rounds for an operator-disabled game (fail-open to enabled)."""
+        if self._flags is None:
+            return
+        if not await self._flags.is_game_enabled(game):
+            raise GameDisabled(f"{game} is temporarily disabled")
+
     def _validate_stake(self, amount: Money) -> None:
         if amount.amount <= 0:
             raise InvalidBet("bet amount must be positive")
@@ -51,6 +76,12 @@ class GameService:
         limits = await uow.rg.get_limits(user_id)
         totals = await uow.ledger.daily_totals(user_id, now - _DAY, self._cur)
         check_bet(limits, totals, stake, now)
+        # Session-time limit: block once continuous play reaches the user's cap, then
+        # record this bet as activity so the session keeps tracking.
+        if self._activity is not None:
+            minutes = await self._activity.session_minutes(user_id, now)
+            check_session_minutes(limits, minutes)
+            await self._activity.touch(user_id, now)
 
     # --- generic instant game ----------------------------------------------
     async def play(
@@ -78,6 +109,7 @@ class GameService:
                 bal = await uow.ledger.balance(L.AccountRef.user(user_id), self._cur)
                 return self._round_to_result(existing, bal)
 
+            await self._guard_game_enabled(game)
             await self._guard_rg(uow, user_id, amount)
 
             seed = await uow.fairness.reserve_nonce(user_id)
@@ -157,6 +189,7 @@ class GameService:
             existing = await uow.rounds.get_by_idempotency(idempotency_key)
             if existing is not None:
                 return await self._mines_state(uow, existing, user_id)
+            await self._guard_game_enabled("mines")
             await self._guard_rg(uow, user_id, amount)
 
             seed = await uow.fairness.reserve_nonce(user_id)

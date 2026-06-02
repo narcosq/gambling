@@ -1,0 +1,60 @@
+name: CodeQL
+
+# GitHub's semantic code-analysis engine. Runs deep dataflow security queries
+# over the Python backend and the JavaScript/TypeScript frontend. Findings are
+# uploaded to the repository's Security > Code scanning tab.
+#
+# Kept in a SEPARATE workflow (not ci.yml) because CodeQL needs its own
+# permissions block (security-events: write) and a weekly schedule so the latest
+# query packs re-scan untouched code.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # Weekly re-scan (Mondays 04:17 UTC) so new query packs catch old code.
+    - cron: "17 4 * * 1"
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+  # Required so CodeQL can read the Actions workflow when analysing the
+  # github-actions language is not enabled here, but keep least privilege.
+  actions: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: python
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # security-extended adds higher-signal queries on top of the default
+          # security suite; security-and-quality would add noisier style queries.
+          queries: security-extended
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

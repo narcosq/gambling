@@ -1,0 +1,118 @@
+# Single host fronting both the Mini App (web) and the API. API path prefixes are
+# routed to aurum-api; everything else falls through to the static aurum-web.
+# TLS terminated here via cert-manager (cluster-issuer letsencrypt-prod) into the
+# aurum-tls Secret. Adjust host + className for your environment.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aurum
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - app.aurum.example.com
+      secretName: aurum-tls
+  rules:
+    - host: app.aurum.example.com
+      http:
+        paths:
+          # API-bound prefixes (must precede the web catch-all).
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /ready
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /metrics
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /openapi.json
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /games
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /wallet
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /fairness
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /social
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /admin
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-api
+                port:
+                  number: 8000
+          # Static Mini App — catch-all.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: aurum-web
+                port:
+                  number: 80

@@ -1,0 +1,22 @@
+# Trivy ignore file for AURUM.
+# Trivy scans the filesystem and built Docker images for known CVEs,
+# misconfigurations, and secrets. We run it NON-BLOCKING in CI (see ci.yml:
+# `exit-code: 0` on the audit jobs) because OS-package CVEs in the upstream
+# base images (debian/python/nginx) frequently have NO fix available at scan
+# time and would otherwise red-bar every build through no fault of our code.
+# The SARIF results are still uploaded to the Security tab for triage.
+#
+# Each suppression below MUST carry a justification and, ideally, an expiry.
+# Format: one CVE/ID per line; trailing `exp:YYYY-MM-DD` honored by Trivy.
+#
+# ---------------------------------------------------------------------------
+# Currently no specific CVEs are suppressed. Add entries here ONLY after
+# triage, e.g.:
+#
+#   # CVE-2024-XXXXX: glibc — no upstream fix in debian bookworm-slim; not
+#   # reachable from our code path (no setuid binaries in the image).
+#   CVE-2024-XXXXX exp:2026-12-31
+#
+# Misconfiguration / secret check IDs can also be suppressed by their Trivy ID,
+# e.g. AVD-DS-0002 for "image runs as root" (we already run as non-root).
+# ---------------------------------------------------------------------------

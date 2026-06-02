@@ -11,7 +11,7 @@ import pytest
 from app.domain.entities import WithdrawalStatus
 from app.domain.errors import InsufficientFunds, InvalidAddress
 from app.domain.money import Currency, Money
-from app.presentation.worker.workers import _process_one
+from app.presentation.worker.workers import _confirm_one, _process_one
 
 pytestmark = pytest.mark.asyncio
 USDT = Currency.USDT
@@ -60,12 +60,20 @@ async def test_withdraw_reserve_and_finalize(
     assert result.status == WithdrawalStatus.RESERVED.value
     assert result.balance == Money.of("500", USDT)  # 600 - 100 reserved
 
-    # the processor broadcasts + finalizes via the fake chain
-    await _process_one(_ContainerShim(wiring), result.id)  # type: ignore[arg-type]
+    # the processor broadcasts (BROADCAST, tx hash recorded) — not yet confirmed
+    shim = _ContainerShim(wiring)
+    await _process_one(shim, result.id)  # type: ignore[arg-type]
+    w = await wiring.uowf().withdrawals.get(result.id)
+    assert w.status == WithdrawalStatus.BROADCAST
+    assert w.tx_hash is not None
+    # the confirmer finalizes once on-chain confirmations are sufficient
+    await _confirm_one(shim, result.id)  # type: ignore[arg-type]
     w = await wiring.uowf().withdrawals.get(result.id)
     assert w.status == WithdrawalStatus.CONFIRMED
     assert w.tx_hash is not None
-    # fees account collected the withdrawal fee
+    # idempotent: re-running the confirmer must not double-post the finalize
+    await _confirm_one(shim, result.id)  # type: ignore[arg-type]
+    # fees account collected the withdrawal fee exactly once
     pnl = await wiring.admin.house_pnl()
     assert Decimal(pnl["fees"]) == Decimal("1")
 
@@ -146,9 +154,11 @@ async def test_withdraw_review_threshold(
     assert result.status == WithdrawalStatus.REVIEW.value
     queue = await wiring.admin.review_queue()
     assert any(t.id == result.id for t in queue)
-    # approve → processor can finalize
+    # approve → processor broadcasts, confirmer finalizes
     await wiring.admin.approve_withdrawal(admin="op", withdrawal_id=result.id)
-    await _process_one(_ContainerShim(wiring), result.id)  # type: ignore[arg-type]
+    shim = _ContainerShim(wiring)
+    await _process_one(shim, result.id)  # type: ignore[arg-type]
+    await _confirm_one(shim, result.id)  # type: ignore[arg-type]
     w = await wiring.uowf().withdrawals.get(result.id)
     assert w.status == WithdrawalStatus.CONFIRMED
 

@@ -9,6 +9,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Least-privilege default for all jobs. Individual jobs that upload SARIF to the
+# Security tab elevate `security-events: write` locally.
+permissions:
+  contents: read
+
 jobs:
   backend:
     name: Backend (lint · type · test)
@@ -67,3 +72,239 @@ jobs:
         run: docker build -t aurum-frontend ./frontend
       - name: Validate compose
         run: docker compose config --quiet
+      - name: Save images for downstream scan
+        run: |
+          docker save aurum-backend  -o /tmp/aurum-backend.tar
+          docker save aurum-frontend -o /tmp/aurum-frontend.tar
+      - name: Upload image artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-images
+          path: |
+            /tmp/aurum-backend.tar
+            /tmp/aurum-frontend.tar
+          retention-days: 1
+
+  # ===========================================================================
+  # SECURITY / SUPPLY-CHAIN JOBS
+  # ---------------------------------------------------------------------------
+  # Run on every push + PR. Two tiers:
+  #   * BLOCKING (fail the build on real findings): gitleaks, bandit, semgrep.
+  #   * NON-BLOCKING (report-only, upload to Security tab): pip-audit, npm audit,
+  #     Trivy. These are gated to non-blocking because they are dominated by
+  #     unfixable upstream CVEs / transitive advisories that would otherwise red-
+  #     bar every build with findings we cannot action. Rationale is documented
+  #     inline on each job.
+  # ===========================================================================
+
+  # --- Secret scanning (BLOCKING) -------------------------------------------
+  # Real committed secrets are a hard fail. Documented dev placeholders are
+  # allowlisted in .gitleaks.toml so this only fires on genuine leaks.
+  secret-scan:
+    name: Security · gitleaks (secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history so gitleaks can scan past commits, not just the tip.
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
+          # No GITLEAKS_LICENSE set: the action is free for this usage. The step
+          # exits non-zero (failing the build) on any non-allowlisted finding.
+
+  # --- Python SAST: bandit + semgrep (BLOCKING) -----------------------------
+  python-sast:
+    name: Security · bandit + semgrep (Python SAST)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install scanners
+        run: pip install --no-cache-dir "bandit[sarif]==1.8.0" "semgrep==1.95.0"
+
+      # Bandit — fails on MEDIUM+ severity real findings in application code.
+      # SARIF is produced for the Security tab but the human-readable run is the
+      # gate. `-c ../.bandit` points at the repo-root YAML config.
+      - name: Bandit (blocking, medium+ severity)
+        run: |
+          bandit -c ../.bandit -r src \
+            --severity-level medium --confidence-level medium
+
+      - name: Bandit SARIF (report only)
+        if: always()
+        run: |
+          bandit -c ../.bandit -r src \
+            --severity-level medium --confidence-level medium \
+            --format sarif --output bandit.sarif || true
+      - name: Upload Bandit SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: backend/bandit.sarif
+          category: bandit
+
+      # Semgrep — registry security packs + AURUM-specific local rules. ERROR
+      # severity findings fail the build (default semgrep ci behaviour).
+      - name: Semgrep (blocking on ERROR findings)
+        working-directory: ${{ github.workspace }}
+        run: |
+          semgrep scan \
+            --config p/security-audit \
+            --config p/secrets \
+            --config p/python \
+            --config p/owasp-top-ten \
+            --config p/dockerfile \
+            --config p/javascript \
+            --config p/react \
+            --config .semgrep.yml \
+            --error \
+            --sarif --output semgrep.sarif \
+            .
+      - name: Upload Semgrep SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # --- Python dependency audit: pip-audit (NON-BLOCKING) --------------------
+  # NON-BLOCKING rationale: pip-audit reports advisories against transitive deps
+  # that often have no fixed release at scan time (or fixes that lag our pinned,
+  # tested versions). Failing the build on those would block unrelated work. We
+  # surface the report and let Dependabot drive the actual upgrades.
+  python-dep-audit:
+    name: Security · pip-audit (Python deps)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Export locked requirements
+        # Backend uses uv (no requirements.txt). Export the FROZEN lock so the
+        # audit reflects exactly what ships, including transitive pins.
+        run: uv export --frozen --no-emit-project --no-dev -o requirements.audit.txt
+      - name: Install pip-audit
+        run: uv tool install pip-audit
+      - name: pip-audit (report only, non-blocking)
+        continue-on-error: true
+        run: |
+          uv tool run pip-audit \
+            --requirement requirements.audit.txt \
+            --strict \
+            --desc
+
+  # --- npm dependency audit (NON-BLOCKING, high+ severity) ------------------
+  # NON-BLOCKING rationale: npm/pnpm advisories are frequently in transitive
+  # build-time/dev deps (vite, eslint toolchain) with no production exposure and
+  # no immediate fix. We scope to `high` severity to cut noise and report only;
+  # Dependabot opens the upgrade PRs.
+  npm-dep-audit:
+    name: Security · pnpm audit (frontend deps)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: pnpm audit (high+, report only, non-blocking)
+        continue-on-error: true
+        run: pnpm audit --audit-level high --prod
+
+  # --- Trivy filesystem scan (NON-BLOCKING for CVEs) ------------------------
+  # NON-BLOCKING rationale: filesystem CVE scanning over lockfiles overlaps with
+  # pip-audit/npm-audit and is dominated by unfixable upstream advisories. We
+  # upload SARIF for triage. .trivyignore documents any explicit suppressions.
+  trivy-fs:
+    name: Security · Trivy (filesystem)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: "0" # report-only; see rationale above
+      - name: Upload Trivy fs SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+  # --- Trivy image scan (NON-BLOCKING for CVEs) -----------------------------
+  # Scans the actual built images from the `docker` job. NON-BLOCKING for the
+  # same reason: OS-package CVEs in debian/python/nginx base layers usually have
+  # no fix available; Dependabot bumps the base image tags weekly.
+  trivy-image:
+    name: Security · Trivy (images)
+    runs-on: ubuntu-latest
+    needs: [docker]
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [aurum-backend, aurum-frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download image artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-images
+          path: /tmp
+      - name: Load image
+        run: docker load -i /tmp/${{ matrix.image }}.tar
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: ${{ matrix.image }}:latest
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: sarif
+          output: trivy-${{ matrix.image }}.sarif
+          exit-code: "0" # report-only; see rationale above
+      - name: Upload Trivy image SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.image }}.sarif
+          category: trivy-${{ matrix.image }}

@@ -1,0 +1,70 @@
+# AURUM — Alertmanager routing + receivers.
+#
+# Replace the placeholder Slack webhook URL and generic webhook endpoint below
+# (or inject them via env/secret and a config template). Critical money-integrity
+# alerts (LedgerNotConserved, WithdrawalsHalted) are routed to a dedicated
+# high-priority receiver with aggressive repeat to keep paging until resolved.
+
+global:
+  resolve_timeout: 5m
+  # Set this to your workspace incoming-webhook URL, or leave the per-receiver
+  # `slack_configs.api_url` below. Placeholder — DO NOT COMMIT a real secret.
+  slack_api_url: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"
+
+# Inhibit noisy downstream alerts when the API itself is down.
+inhibit_rules:
+  - source_matchers:
+      - 'alertname = "ApiDown"'
+    target_matchers:
+      - 'severity = "warning"'
+    equal: ["service"]
+
+route:
+  receiver: slack-default
+  group_by: ["alertname", "service"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Money-integrity + paging-critical alerts: page hard, repeat often.
+    - matchers:
+        - 'severity = "critical"'
+      receiver: slack-critical
+      group_wait: 10s
+      repeat_interval: 30m
+      continue: true
+
+    # Anything tagged page=true also fans out to the generic webhook (PagerDuty
+    # bridge / on-call automation).
+    - matchers:
+        - 'page = "true"'
+      receiver: webhook-oncall
+      repeat_interval: 15m
+
+receivers:
+  - name: slack-default
+    slack_configs:
+      - channel: "#aurum-alerts"
+        send_resolved: true
+        title: '{{ if eq .Status "firing" }}:rotating_light:{{ else }}:white_check_mark:{{ end }} [{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}*{{ .Labels.severity }}* — {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+
+  - name: slack-critical
+    slack_configs:
+      - channel: "#aurum-incidents"
+        send_resolved: true
+        title: ':rotating_light: [{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}*{{ .Labels.severity }}* on *{{ .Labels.service }}* — {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+
+  # Generic webhook receiver placeholder — point this at your on-call bridge
+  # (PagerDuty Events API, Opsgenie, or a custom HTTP handler).
+  - name: webhook-oncall
+    webhook_configs:
+      - url: "http://oncall-bridge:9095/alert"
+        send_resolved: true

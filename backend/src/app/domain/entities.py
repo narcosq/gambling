@@ -38,6 +38,10 @@ class DepositStatus(str, Enum):
     CONFIRMED = "confirmed"
     CREDITED = "credited"
     ORPHANED = "orphaned"
+    # Confirmed on-chain but held back from crediting because a responsible-gaming
+    # control (e.g. the daily deposit limit) would be breached. Funds are NOT lost:
+    # custody stays intact and an operator can credit/refund out of band.
+    FLAGGED = "flagged"
 
 
 class WithdrawalStatus(str, Enum):

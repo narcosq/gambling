@@ -1,0 +1,68 @@
+# AURUM — Prometheus scrape + alerting configuration.
+#
+# Scrapes three targets:
+#   * aurum-api    — the FastAPI `api` service, which exposes /metrics on :8000.
+#                    Worker processes (deposit watcher, withdrawal processor,
+#                    reconciliation, crash engine) export the same `aurum_*`
+#                    metric families through the shared registry; if the worker
+#                    runs its own metrics endpoint, add it under `aurum-worker`.
+#   * node         — host metrics from node-exporter (CPU / mem / disk / net).
+#   * prometheus   — self-scrape so Prometheus monitors itself.
+#
+# Alerting rules live in alerts.yml and route through Alertmanager.
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: aurum
+    environment: ${AURUM_ENV:-local}
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+scrape_configs:
+  # --- AURUM API (FastAPI, /metrics on :8000) ---
+  - job_name: aurum-api
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets:
+          - api:8000
+        labels:
+          service: api
+          component: backend
+
+  # --- AURUM worker (optional: if the worker exposes its own metrics port) ---
+  # Uncomment once the worker serves /metrics (e.g. on :8001).
+  # - job_name: aurum-worker
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets:
+  #         - worker:8001
+  #       labels:
+  #         service: worker
+  #         component: backend
+
+  # --- Host metrics ---
+  - job_name: node
+    static_configs:
+      - targets:
+          - node-exporter:9100
+        labels:
+          service: node
+
+  # --- Prometheus self-monitoring ---
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - localhost:9090
+        labels:
+          service: prometheus

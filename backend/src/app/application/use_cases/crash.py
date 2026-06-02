@@ -10,21 +10,28 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 
-from app.application.ports import Clock, UnitOfWorkFactory
+from app.application.ports import Clock, SessionActivityStore, UnitOfWorkFactory
 from app.domain import ledger as L
 from app.domain.errors import InsufficientFunds, InvalidBet
 from app.domain.money import Currency, Money
-from app.domain.responsible_gaming import check_bet
+from app.domain.responsible_gaming import check_bet, check_session_minutes
 from app.infrastructure.config import Settings
 
 _DAY = timedelta(days=1)
 
 
 class CrashBetService:
-    def __init__(self, uow_factory: UnitOfWorkFactory, settings: Settings, clock: Clock) -> None:
+    def __init__(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        settings: Settings,
+        clock: Clock,
+        session_activity: SessionActivityStore | None = None,
+    ) -> None:
         self._uow = uow_factory
         self._s = settings
         self._clock = clock
+        self._activity = session_activity
         self._cur = Currency.USDT
 
     async def place_bet(
@@ -42,6 +49,10 @@ class CrashBetService:
             limits = await uow.rg.get_limits(user_id)
             totals = await uow.ledger.daily_totals(user_id, now - _DAY, self._cur)
             check_bet(limits, totals, amount, now)
+            if self._activity is not None:
+                minutes = await self._activity.session_minutes(user_id, now)
+                check_session_minutes(limits, minutes)
+                await self._activity.touch(user_id, now)
 
             balance = await uow.ledger.balance(L.AccountRef.user(user_id), self._cur)
             if balance < amount:

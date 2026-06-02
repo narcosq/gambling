@@ -83,6 +83,13 @@ class RoundNotFound(GameRoundError):
     http_status = 404
 
 
+class GameDisabled(DomainError):
+    """An operator has disabled this game; new rounds are refused while it is off."""
+
+    code = "game_disabled"
+    http_status = 403
+
+
 # --- wallet -----------------------------------------------------------------
 class WithdrawalLimitExceeded(DomainError):
     """The requested withdrawal exceeds a configured limit."""
@@ -95,6 +102,48 @@ class InvalidAddress(DomainError):
     """The supplied on-chain address is not a valid TON address."""
 
     code = "invalid_address"
+
+
+class TwoFactorRequired(DomainError):
+    """A valid two-factor (TOTP) code is required for this action but was absent."""
+
+    code = "two_factor_required"
+    http_status = 403
+
+
+class TwoFactorInvalid(DomainError):
+    """The supplied two-factor (TOTP) code is incorrect or expired."""
+
+    code = "two_factor_invalid"
+    http_status = 403
+
+
+class TwoFactorAlreadyEnabled(DomainError):
+    """Two-factor authentication is already enabled for this account."""
+
+    code = "two_factor_already_enabled"
+    http_status = 409
+
+
+class TwoFactorNotEnrolled(DomainError):
+    """No pending or active two-factor enrollment exists for this account."""
+
+    code = "two_factor_not_enrolled"
+    http_status = 409
+
+
+class AddressNotAllowed(DomainError):
+    """The withdrawal target address is not in the user's saved allow-list."""
+
+    code = "address_not_allowed"
+    http_status = 403
+
+
+class AddressNotFound(DomainError):
+    """No saved withdrawal address with the given id exists for this user."""
+
+    code = "address_not_found"
+    http_status = 404
 
 
 # --- responsible gaming -----------------------------------------------------

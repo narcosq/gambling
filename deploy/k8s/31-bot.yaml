@@ -1,0 +1,65 @@
+# AURUM Telegram bot (aiogram long-polling). Single replica + Recreate strategy
+# so two pods never call getUpdates concurrently. exec liveness (no HTTP server).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aurum-bot
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+    app.kubernetes.io/component: bot
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: aurum
+      app.kubernetes.io/component: bot
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aurum
+        app.kubernetes.io/component: bot
+    spec:
+      serviceAccountName: aurum
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bot
+          image: ghcr.io/aurum/aurum-backend:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["aurum-bot"]
+          envFrom:
+            - configMapRef:
+                name: aurum-config
+            - secretRef:
+                name: aurum-secrets
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "pgrep -f aurum-bot >/dev/null 2>&1 || pgrep -f app.presentation.bot >/dev/null 2>&1"
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL

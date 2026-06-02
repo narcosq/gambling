@@ -55,3 +55,18 @@ def check_bet(limits: RGLimits, totals: DailyTotals, stake: Money, now: datetime
     if limits.loss_daily is not None and (totals.net_loss + stake) > limits.loss_daily:
         # conservative: a bet could realise up to ``stake`` of additional loss
         raise LimitReached(f"Daily loss limit {limits.loss_daily} would be exceeded")
+
+
+def check_session_minutes(limits: RGLimits, session_minutes: int) -> None:
+    """Block betting once a user's continuous session exceeds their own limit.
+
+    ``session_minutes`` is the length (in whole minutes) of the user's current
+    continuous play session, projected from the session-activity store. When the
+    user has set a ``session_minutes`` limit and has reached or passed it, further
+    bets are refused with a typed :class:`LimitReached` until the session resets.
+    """
+    cap = limits.session_minutes
+    if cap is not None and cap > 0 and session_minutes >= cap:
+        raise LimitReached(
+            f"Session time limit of {cap} minutes reached; take a break before betting again"
+        )

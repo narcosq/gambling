@@ -1,0 +1,24 @@
+# ============================================================================
+# AURUM — Traefik DYNAMIC configuration: TLS options.
+# A modern, hardened TLS profile applied to the websecure entry point.
+# Reference from a router with: traefik.http.routers.<r>.tls.options=modern@file
+# (The websecure entryPoint already uses these as the default via the label
+#  on the api/web routers in docker-compose.prod.yml.)
+# ============================================================================
+
+tls:
+  options:
+    modern:
+      minVersion: VersionTLS12
+      # Prefer TLS 1.3; the 1.2 suites below are forward-secret AEAD only.
+      cipherSuites:
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+        - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+      curvePreferences:
+        - X25519
+        - CurveP256
+      sniStrict: true

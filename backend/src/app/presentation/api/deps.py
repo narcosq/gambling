@@ -49,3 +49,42 @@ async def rate_limit_bet(container: ContainerDep, user_id: UserId) -> None:
     )
     if not ok:
         raise TooManyRequests("too many bets — slow down")
+
+
+def client_ip(request: Request) -> str:
+    """Best-effort client IP, honoring the leftmost ``X-Forwarded-For`` hop.
+
+    Behind a trusted reverse proxy the real client is the first entry of
+    ``X-Forwarded-For``; we fall back to the socket peer (``request.client``).
+    """
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    client = request.client
+    return client.host if client is not None else "unknown"
+
+
+async def _enforce_ip_limit(container: Container, scope: str, ip: str, limit: int) -> None:
+    if not await container.rate_limiter.allow_ip(scope, ip, limit, 60):
+        raise TooManyRequests("too many requests — slow down")
+
+
+async def rate_limit_auth(container: ContainerDep, request: Request) -> None:
+    """Per-IP token bucket for the unauthenticated auth endpoints.
+
+    These run before any user is known, so the IP is the only stable identity.
+    """
+    await _enforce_ip_limit(
+        container, "auth", client_ip(request), container.settings.rate_limit_auth_per_min
+    )
+
+
+async def rate_limit_withdraw(container: ContainerDep, user_id: UserId, request: Request) -> None:
+    """Per-user *and* per-IP token bucket for withdrawals (money path)."""
+    limit = container.settings.rate_limit_withdraw_per_min
+    user_ok = await container.rate_limiter.allow(f"withdraw:{user_id}", limit, 60)
+    if not user_ok:
+        raise TooManyRequests("too many withdrawal requests — slow down")
+    await _enforce_ip_limit(container, "withdraw", client_ip(request), limit)

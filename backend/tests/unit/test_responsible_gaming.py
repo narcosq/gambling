@@ -13,6 +13,7 @@ from app.domain.responsible_gaming import (
     RGLimits,
     check_bet,
     check_deposit,
+    check_session_minutes,
 )
 
 USDT = Currency.USDT
@@ -62,3 +63,17 @@ def test_loss_limit() -> None:
 def test_no_limits_allows() -> None:
     check_bet(RGLimits(), totals(wag="999999"), usd("100"), NOW)
     check_deposit(RGLimits(), totals(dep="999999"), usd("100"), NOW)
+
+
+def test_session_minutes_limit() -> None:
+    limits = RGLimits(session_minutes=60)
+    check_session_minutes(limits, 59)  # under the cap is fine
+    with pytest.raises(LimitReached):
+        check_session_minutes(limits, 60)  # at the cap blocks
+    with pytest.raises(LimitReached):
+        check_session_minutes(limits, 120)
+
+
+def test_session_minutes_no_limit_allows() -> None:
+    check_session_minutes(RGLimits(), 9999)  # no cap set
+    check_session_minutes(RGLimits(session_minutes=0), 9999)  # cap 0 == disabled

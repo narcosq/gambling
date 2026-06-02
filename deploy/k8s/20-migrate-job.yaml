@@ -1,0 +1,51 @@
+# Database migrations — run `alembic upgrade head` BEFORE applying the api/worker
+# deployments. Re-apply (delete + recreate) on every release that ships schema
+# changes. Idempotent: alembic no-ops when already at head.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aurum-migrate
+  namespace: aurum
+  labels:
+    app.kubernetes.io/part-of: aurum
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: aurum
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: aurum
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/aurum/aurum-backend:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: aurum-config
+            - secretRef:
+                name: aurum-secrets
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL

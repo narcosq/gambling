@@ -1,0 +1,286 @@
+# ============================================================================
+# AURUM — PRODUCTION overrides (Traefik reverse proxy + Let's Encrypt TLS).
+#
+# This file is an OVERLAY on docker-compose.yml. It is never used alone:
+# it reuses the same images/builds and adds a Traefik edge, hardened env,
+# restart policies, resource limits and named volumes. There are NO dev
+# fallbacks here — every secret/host MUST be supplied via the environment.
+#
+# ---------------------------------------------------------------------------
+# HOW TO RUN (production)
+# ---------------------------------------------------------------------------
+# 1. Point DNS A/AAAA records for $AURUM_DOMAIN and $AURUM_API_DOMAIN at this
+#    host (see deploy/traefik/README.md). Open inbound TCP 80 and 443.
+# 2. Copy .env.example -> .env and fill in REAL secrets (JWT, bot token, TON
+#    mnemonic, API key, ACME email, domains). Never commit .env.
+# 3. Create the ACME storage with locked-down perms (Let's Encrypt requires it):
+#       docker volume create aurum_letsencrypt
+#    (or let the named volume below be created; the file is chmod 600 by Traefik)
+# 4. Build + start the full prod stack (base + this overlay):
+#       docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#         --env-file .env up -d --build
+# 5. Watch certificate issuance / routing:
+#       docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+#         logs -f traefik
+# 6. Tear down (keeps named volumes / data):
+#       docker compose -f docker-compose.yml -f docker-compose.prod.yml down
+#
+# Routing (handled by Traefik labels below):
+#   https://$AURUM_API_DOMAIN/api , /ws , /health , /docs  -> api:8000
+#   https://$AURUM_DOMAIN/                                  -> web (nginx):80
+#   http://*  -> 301 redirect to https (entryPoint redirection)
+#
+# Required env (no defaults — compose interpolation will warn if unset):
+#   AURUM_DOMAIN              public host for the Mini App, e.g. app.aurum.example
+#   AURUM_API_DOMAIN         public host for the API/WS, e.g. api.aurum.example
+#   ACME_EMAIL               contact email for Let's Encrypt notices
+#   AURUM_JWT_SECRET         openssl rand -hex 32
+#   AURUM_TELEGRAM_BOT_TOKEN BotFather token
+#   AURUM_POSTGRES_PASSWORD  strong DB password
+#   AURUM_TON_NETWORK        testnet | mainnet  (NOT fake in prod)
+#   AURUM_TON_API_KEY        toncenter API key
+#   AURUM_HOT_WALLET_ADDRESS / AURUM_HOT_WALLET_MNEMONIC  (secret store)
+# ============================================================================
+
+# Hardened backend env shared by api / migrate / worker / bot. Every value is
+# sourced from the environment with NO insecure fallback. Compose emits a
+# warning (and the value resolves empty) if a required var is missing.
+x-prod-backend-env: &prod-backend-env
+  AURUM_ENV: prod
+  AURUM_DATABASE_URL: postgresql+asyncpg://aurum:${AURUM_POSTGRES_PASSWORD}@postgres:5432/aurum
+  AURUM_REDIS_URL: redis://redis:6379/0
+  AURUM_JWT_SECRET: ${AURUM_JWT_SECRET:?AURUM_JWT_SECRET is required in prod}
+  AURUM_TELEGRAM_BOT_TOKEN: ${AURUM_TELEGRAM_BOT_TOKEN:?AURUM_TELEGRAM_BOT_TOKEN is required in prod}
+  # Reject unsigned dev/mock initData. Real Telegram signature is enforced.
+  AURUM_ALLOW_INSECURE_TELEGRAM_AUTH: "false"
+  AURUM_INITDATA_MAX_AGE_SECONDS: ${AURUM_INITDATA_MAX_AGE_SECONDS:-86400}
+  # Public web origin + restricted CORS allow-list (comma-separated, NO "*").
+  AURUM_WEBAPP_URL: https://${AURUM_DOMAIN:?AURUM_DOMAIN is required in prod}
+  AURUM_CORS_ORIGINS: https://${AURUM_DOMAIN:?AURUM_DOMAIN is required in prod}
+  AURUM_BOT_USERNAME: ${AURUM_BOT_USERNAME:?AURUM_BOT_USERNAME is required in prod}
+  AURUM_LOG_LEVEL: ${AURUM_LOG_LEVEL:-INFO}
+  AURUM_LOG_JSON: "true"
+  # --- TON / wallet (real network in prod) ---
+  AURUM_TON_NETWORK: ${AURUM_TON_NETWORK:?AURUM_TON_NETWORK must be testnet|mainnet in prod}
+  AURUM_TON_API_URL: ${AURUM_TON_API_URL:?AURUM_TON_API_URL is required in prod}
+  AURUM_TON_API_KEY: ${AURUM_TON_API_KEY:?AURUM_TON_API_KEY is required in prod}
+  AURUM_HOT_WALLET_ADDRESS: ${AURUM_HOT_WALLET_ADDRESS:?AURUM_HOT_WALLET_ADDRESS is required in prod}
+  AURUM_HOT_WALLET_MNEMONIC: ${AURUM_HOT_WALLET_MNEMONIC:?AURUM_HOT_WALLET_MNEMONIC is required in prod}
+  AURUM_USDT_JETTON_MASTER: ${AURUM_USDT_JETTON_MASTER:?AURUM_USDT_JETTON_MASTER is required in prod}
+  # --- observability ---
+  AURUM_SENTRY_DSN: ${AURUM_SENTRY_DSN:-}
+  AURUM_METRICS_ENABLED: ${AURUM_METRICS_ENABLED:-true}
+
+# Reusable logging policy: bounded JSON logs so a chatty service can't fill disk.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  # -------------------------------------------------------------------------
+  # Traefik — TLS-terminating reverse proxy. The ONLY service publishing ports.
+  # -------------------------------------------------------------------------
+  traefik:
+    image: traefik:v3.3
+    restart: always
+    command: []                       # all config comes from the mounted files
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required for Let's Encrypt}
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - edge
+    volumes:
+      # Docker provider needs the socket (read-only) to discover labels.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Static + dynamic config (read-only).
+      - ./deploy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./deploy/traefik/dynamic:/etc/traefik/dynamic:ro
+      # Persisted ACME certificate store.
+      - letsencrypt:/letsencrypt
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+        reservations:
+          memory: 64M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # postgres — internal only (no published port in prod); persistent volume.
+  # -------------------------------------------------------------------------
+  postgres:
+    restart: always
+    environment:
+      POSTGRES_USER: aurum
+      POSTGRES_PASSWORD: ${AURUM_POSTGRES_PASSWORD:?AURUM_POSTGRES_PASSWORD is required in prod}
+      POSTGRES_DB: aurum
+    # Drop the host port mapping inherited from the base file: DB stays private.
+    ports: !reset []
+    networks:
+      - backend
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 1G
+        reservations:
+          memory: 256M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # redis — internal only; persistent volume with append-only file enabled.
+  # -------------------------------------------------------------------------
+  redis:
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: !reset []
+    networks:
+      - backend
+    volumes:
+      - redisdata:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          memory: 64M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # migrate — one-shot Alembic upgrade; runs to completion, does not restart.
+  # -------------------------------------------------------------------------
+  migrate:
+    restart: "no"
+    environment: *prod-backend-env
+    networks:
+      - backend
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # api — FastAPI. Internal port only; reached via Traefik over HTTPS.
+  # -------------------------------------------------------------------------
+  api:
+    restart: always
+    environment: *prod-backend-env
+    # No host port: Traefik routes to the container's :8000 over the edge net.
+    ports: !reset []
+    networks:
+      - edge
+      - backend
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      # HTTPS router for /api, /ws, /health and /docs on the API domain.
+      - "traefik.http.routers.aurum-api.rule=Host(`${AURUM_API_DOMAIN}`) && (PathPrefix(`/api`) || PathPrefix(`/ws`) || PathPrefix(`/health`) || PathPrefix(`/docs`) || PathPrefix(`/openapi.json`) || PathPrefix(`/metrics`))"
+      - "traefik.http.routers.aurum-api.entrypoints=websecure"
+      - "traefik.http.routers.aurum-api.tls=true"
+      - "traefik.http.routers.aurum-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.aurum-api.tls.options=modern@file"
+      - "traefik.http.routers.aurum-api.middlewares=aurum-api-chain@file"
+      - "traefik.http.services.aurum-api.loadbalancer.server.port=8000"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 768M
+        reservations:
+          memory: 256M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # worker — background jobs (crash engine, withdrawal processor). No ingress.
+  # -------------------------------------------------------------------------
+  worker:
+    restart: always
+    environment: *prod-backend-env
+    networks:
+      - backend
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+        reservations:
+          memory: 128M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # bot — Telegram bot poller. No ingress.
+  # -------------------------------------------------------------------------
+  bot:
+    restart: always
+    environment: *prod-backend-env
+    networks:
+      - backend
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 384M
+        reservations:
+          memory: 96M
+    logging: *default-logging
+
+  # -------------------------------------------------------------------------
+  # webapp — nginx static Mini App, built pointing at the public API/WS hosts.
+  # Reached via Traefik at https://$AURUM_DOMAIN/.
+  # -------------------------------------------------------------------------
+  webapp:
+    restart: always
+    build:
+      context: ./frontend
+      args:
+        VITE_USE_MOCKS: "false"
+        VITE_API_URL: https://${AURUM_API_DOMAIN:?AURUM_API_DOMAIN is required in prod}
+        VITE_WS_URL: wss://${AURUM_API_DOMAIN:?AURUM_API_DOMAIN is required in prod}
+        VITE_TONCONNECT_MANIFEST: ${VITE_TONCONNECT_MANIFEST:-/tonconnect-manifest.json}
+    # No host port: Traefik fronts it on the edge network.
+    ports: !reset []
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      # Catch-all router for the web domain; lower priority than the api host.
+      - "traefik.http.routers.aurum-web.rule=Host(`${AURUM_DOMAIN}`)"
+      - "traefik.http.routers.aurum-web.entrypoints=websecure"
+      - "traefik.http.routers.aurum-web.tls=true"
+      - "traefik.http.routers.aurum-web.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.aurum-web.tls.options=modern@file"
+      - "traefik.http.routers.aurum-web.middlewares=aurum-web-chain@file"
+      - "traefik.http.services.aurum-web.loadbalancer.server.port=80"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+        reservations:
+          memory: 32M
+    logging: *default-logging
+
+# Edge = public-facing (Traefik <-> api/web). backend = private data tier.
+networks:
+  edge:
+    name: edge
+  backend:
+    name: backend
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
+  letsencrypt:

@@ -1,0 +1,361 @@
+# =============================================================================
+# AURUM Helm chart — production values.
+#
+# Override per-environment with `-f my-values.yaml`. Secrets are NEVER stored
+# here: provide them via `secret.existingSecret` (a pre-created Kubernetes
+# Secret) or, for a quick bootstrap, via `--set-string secret.data.*` /
+# `--set secret.create=true`.
+# =============================================================================
+
+# Override the chart name / fullname if you need a custom resource prefix.
+nameOverride: ""
+fullnameOverride: ""
+
+# --- images -----------------------------------------------------------------
+image:
+  backend:
+    # The api/bot/worker processes all share one image (see backend/Dockerfile).
+    repository: ghcr.io/aurum/aurum-backend
+    # Defaults to .Chart.AppVersion when empty.
+    tag: ""
+    pullPolicy: IfNotPresent
+    # The backend runtime user baked into the image (useradd --uid 10001 aurum).
+    uid: 10001
+  web:
+    repository: ghcr.io/aurum/aurum-web
+    tag: ""
+    pullPolicy: IfNotPresent
+
+# Image pull secrets for private registries (list of {name: ...}).
+imagePullSecrets: []
+  # - name: ghcr-pull-secret
+
+# --- global app config ------------------------------------------------------
+# AURUM_ENV — must be one of local|test|staging|prod. prod disables the dev
+# Telegram auth bypass and uvicorn reload.
+env: prod
+
+# Non-secret backend configuration. Rendered into the ConfigMap as AURUM_* vars
+# (Pydantic BaseSettings, env_prefix=AURUM_). Connection URLs are computed from
+# the postgres/redis blocks below unless overridden here.
+config:
+  logLevel: INFO
+  logJson: true
+
+  # Public URL of the deployed Mini App (used by the bot deep links + CORS).
+  webappUrl: "https://app.aurum.example.com"
+  # Comma-separated CORS origins. Lock this down in prod (no "*").
+  corsOrigins: "https://app.aurum.example.com"
+  botUsername: "aurum_casino_bot"
+
+  # Override these only if you are NOT using the in-cluster postgres/redis below.
+  # When empty the chart derives them from the postgres.* / redis.* values.
+  databaseUrl: ""
+  redisUrl: ""
+
+  # auth / tokens (non-secret tunables; the actual JWT secret + bot token live
+  # in the Secret).
+  accessTokenTtlSeconds: 900
+  refreshTokenTtlSeconds: 2592000
+  initdataMaxAgeSeconds: 86400
+  allowInsecureTelegramAuth: false
+
+  # TON / wallet (non-secret tunables; api key + mnemonic live in the Secret).
+  tonNetwork: "mainnet"      # fake | testnet | mainnet
+  tonApiUrl: "https://toncenter.com/api/v2"
+  hotWalletAddress: "EQAaurumHotWalletAddressPlaceholder000000000000000000"
+  usdtJettonMaster: "EQUSDTjettonMasterPlaceholder000000000000000000000000"
+  depositConfirmations: 12
+  withdrawalConfirmations: 12
+  minDeposit: "1"
+  minWithdrawal: "10"
+  withdrawalFee: "1"
+  withdrawalReviewThreshold: "1000"
+  withdrawalDailyBudget: "50000"
+
+  # gameplay limits
+  signupBonus: "100"
+  minBet: "0.10"
+  maxBet: "1000"
+
+  # crash engine
+  crashBettingSeconds: "6"
+  crashTickMs: 100
+  crashGrowthRate: "0.12"
+  crashSettleSeconds: "3"
+
+  # responsible gaming
+  realityCheckMinutes: 60
+
+  # rate limiting
+  rateLimitAuthPerMin: 30
+  rateLimitBetPerMin: 120
+  rateLimitWithdrawPerMin: 10
+
+  # observability
+  metricsEnabled: true
+
+# --- secrets ----------------------------------------------------------------
+# Two modes:
+#  1) RECOMMENDED — reference a pre-created Secret you manage out-of-band
+#     (sealed-secrets, external-secrets, vault, kubectl). Set existingSecret and
+#     leave create=false. The chart will NOT render any secret values.
+#  2) Bootstrap — set create=true and pass values via --set-string. Useful for
+#     dev/staging; avoid committing real values to a values file.
+#
+# The Secret MUST contain these keys (AURUM_* env names):
+#   AURUM_JWT_SECRET, AURUM_TELEGRAM_BOT_TOKEN, AURUM_TON_API_KEY,
+#   AURUM_HOT_WALLET_MNEMONIC, AURUM_SENTRY_DSN, AURUM_DATABASE_URL? (optional),
+#   AURUM_POSTGRES_PASSWORD (if using in-cluster postgres).
+secret:
+  # Name of an existing Secret to mount via envFrom. Takes precedence.
+  existingSecret: "aurum-secrets"
+  # If true, render a chart-managed Secret from `data` below (Opaque, stringData).
+  create: false
+  # Only used when create=true. NEVER commit real values here.
+  data: {}
+    # AURUM_JWT_SECRET: ""
+    # AURUM_TELEGRAM_BOT_TOKEN: ""
+    # AURUM_TON_API_KEY: ""
+    # AURUM_HOT_WALLET_MNEMONIC: ""
+    # AURUM_SENTRY_DSN: ""
+
+# --- serviceAccount ---------------------------------------------------------
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+# --- per-component workloads ------------------------------------------------
+api:
+  replicaCount: 3
+  command: ["aurum-api"]
+  containerPort: 8000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  # /health = liveness, /ready = readiness (readiness pings Redis).
+  livenessProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    timeoutSeconds: 4
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /ready
+      port: http
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 4
+    failureThreshold: 3
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    periodSeconds: 5
+    failureThreshold: 30
+  service:
+    type: ClusterIP
+    port: 8000
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "8000"
+    prometheus.io/path: "/metrics"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
+
+bot:
+  # Telegram long-polling — a single replica avoids duplicate getUpdates.
+  replicaCount: 1
+  command: ["aurum-bot"]
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+  # No HTTP server; liveness checks the process is alive.
+  livenessProbe:
+    exec:
+      command: ["sh", "-c", "pgrep -f aurum-bot >/dev/null 2>&1 || pgrep -f app.presentation.bot >/dev/null 2>&1"]
+    initialDelaySeconds: 20
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  # The worker holds singleton loops (crash engine, withdrawal processor) — keep
+  # at 1 unless those loops are made leader-elected.
+  replicaCount: 1
+  command: ["aurum-worker"]
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      cpu: 500m
+      memory: 384Mi
+  livenessProbe:
+    exec:
+      command: ["sh", "-c", "pgrep -f aurum-worker >/dev/null 2>&1 || pgrep -f app.presentation.worker >/dev/null 2>&1"]
+    initialDelaySeconds: 20
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+web:
+  replicaCount: 2
+  containerPort: 80
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+  livenessProbe:
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readinessProbe:
+    httpGet:
+      path: /
+      port: http
+    initialDelaySeconds: 3
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  service:
+    type: ClusterIP
+    port: 80
+  # nginx official image runs as root by default to bind :80; we keep it
+  # non-privileged via capabilities drop. Set to a non-root nginx-unprivileged
+  # image to flip runAsNonRoot on.
+  securityContext:
+    runAsNonRoot: false
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# --- ingress ----------------------------------------------------------------
+# Routes the public host to the web (Mini App) and /api, /ws, /metrics... to the
+# api service. TLS terminated at the ingress via cert-manager (or a pre-created
+# secret).
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  host: app.aurum.example.com
+  # Paths forwarded to the API service. Everything else goes to the web service.
+  apiPaths:
+    - /health
+    - /ready
+    - /metrics
+    - /docs
+    - /openapi.json
+    - /auth
+    - /games
+    - /wallet
+    - /fairness
+    - /social
+    - /admin
+    - /ws
+  tls:
+    enabled: true
+    # Secret holding the TLS cert/key. cert-manager fills it when using an issuer.
+    secretName: aurum-tls
+
+# --- in-cluster datastores (managed-or-in-cluster) --------------------------
+# For production prefer a managed Postgres/Redis and set enabled: false, then
+# point config.databaseUrl / config.redisUrl (or the Secret) at them. The
+# in-cluster variants below are single-replica with a PVC — fine for staging.
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  auth:
+    username: aurum
+    database: aurum
+    # Password is read from the Secret key AURUM_POSTGRES_PASSWORD. When the
+    # chart-managed Secret is used (secret.create=true) set it in secret.data.
+    passwordSecretKey: AURUM_POSTGRES_PASSWORD
+  service:
+    port: 5432
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+redis:
+  enabled: true
+  image: redis:7-alpine
+  service:
+    port: 6379
+  persistence:
+    enabled: false
+    size: 8Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# --- migrations -------------------------------------------------------------
+# Runs `alembic upgrade head` as a pre-install/pre-upgrade Helm hook Job before
+# the api/worker roll out.
+migrations:
+  enabled: true
+  command: ["alembic", "upgrade", "head"]
+  backoffLimit: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi

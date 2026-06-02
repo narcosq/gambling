@@ -13,16 +13,26 @@ from decimal import Decimal
 from types import TracebackType
 from typing import Any
 
-from app.application.dto import Balance, HistoryEntry, LeaderboardEntry, TxView
+from app.application.dto import (
+    Balance,
+    HistoryEntry,
+    LeaderboardEntry,
+    TxView,
+    WithdrawalAddressView,
+)
 from app.application.ports import (
     CrashRoundRow,
     DepositRow,
+    OperatorConfig,
     PostedTransaction,
     RoundRow,
     SeedRow,
+    SessionActivity,
+    TwoFactorState,
     UnitOfWork,
     WithdrawalRow,
 )
+from app.domain.aml import WithdrawalVelocity
 from app.domain.entities import DepositStatus, User, UserStatus, WithdrawalStatus
 from app.domain.errors import FairnessError, InsufficientFunds, RoundNotFound
 from app.domain.ledger import AccountRef, AccountType, Entry, LedgerTransaction, project_balance
@@ -57,6 +67,99 @@ class FakeSessionStore:
         self._s.discard(f"{user_id}:{session_id}")
 
 
+class FakeSessionActivityStore:
+    """In-memory mirror of the RG session-activity store used by use-case tests."""
+
+    def __init__(self, *, idle_timeout: int = 1800, max_minutes: int = 24 * 60) -> None:
+        self._idle = idle_timeout
+        self._max_minutes = max_minutes
+        # user_id -> {"start": epoch, "last": epoch, "reminder": epoch}
+        self._s: dict[int, dict[str, int]] = {}
+
+    async def touch(self, user_id: int, now: datetime) -> None:
+        ts = int(now.timestamp())
+        cur = self._s.get(user_id)
+        if cur is not None and ts - cur["last"] <= self._idle:
+            cur["last"] = ts
+        else:
+            self._s[user_id] = {"start": ts, "last": ts, "reminder": ts}
+
+    async def session_minutes(self, user_id: int, now: datetime) -> int:
+        ts = int(now.timestamp())
+        cur = self._s.get(user_id)
+        if cur is None or ts - cur["last"] > self._idle:
+            return 0
+        return min(max(0, (ts - cur["start"]) // 60), self._max_minutes)
+
+    async def active_sessions(self, now: datetime) -> list[SessionActivity]:
+        ts = int(now.timestamp())
+        out: list[SessionActivity] = []
+        for uid, cur in self._s.items():
+            if ts - cur["last"] > self._idle:
+                continue
+            out.append(
+                SessionActivity(
+                    user_id=uid,
+                    minutes=min(max(0, (ts - cur["start"]) // 60), self._max_minutes),
+                    minutes_since_reminder=max(0, (ts - cur["reminder"]) // 60),
+                )
+            )
+        return out
+
+    async def mark_reality_check(self, user_id: int, now: datetime) -> None:
+        cur = self._s.get(user_id)
+        if cur is not None:
+            cur["reminder"] = int(now.timestamp())
+
+
+class FakeOperatorConfig:
+    """In-memory operator controls: game kill switches, limits, withdrawals breaker."""
+
+    _ALLOWED_LIMITS = ("min_bet", "max_bet", "max_withdrawal")
+
+    def __init__(self) -> None:
+        self._disabled: set[str] = set()
+        self._limits: dict[str, Decimal] = {}
+        self._halted = False
+
+    async def is_game_enabled(self, game: str) -> bool:
+        return game not in self._disabled
+
+    async def set_game_enabled(self, game: str, enabled: bool) -> bool:
+        if enabled:
+            self._disabled.discard(game)
+        else:
+            self._disabled.add(game)
+        return enabled
+
+    async def set_limit(self, name: str, value: Decimal | None) -> None:
+        if name not in self._ALLOWED_LIMITS:
+            raise ValueError(f"unknown limit override: {name}")
+        if value is None:
+            self._limits.pop(name, None)
+        else:
+            self._limits[name] = value
+
+    async def get_limits(self) -> dict[str, Decimal]:
+        return dict(self._limits)
+
+    async def halt_withdrawals(self, reason: str) -> None:
+        self._halted = True
+
+    async def clear_withdrawals_halt(self) -> None:
+        self._halted = False
+
+    async def withdrawals_halted(self) -> bool:
+        return self._halted
+
+    async def get_config(self) -> OperatorConfig:
+        return OperatorConfig(
+            disabled_games=tuple(sorted(self._disabled)),
+            limits=dict(self._limits),
+            withdrawals_halted=self._halted,
+        )
+
+
 class FakeDB:
     """Shared in-memory state across unit-of-work instances."""
 
@@ -78,6 +181,9 @@ class FakeDB:
         self.next_deposit = 1
         self.withdrawals: dict[int, dict[str, Any]] = {}
         self.next_withdrawal = 1
+        self.withdrawal_addresses: dict[int, dict[str, Any]] = {}
+        self.next_withdrawal_address = 1
+        self.two_factor: dict[int, dict[str, Any]] = {}
         self.outbox: list[dict[str, Any]] = []
         self.next_outbox = 1
         self.rg: dict[int, RGLimits] = {}
@@ -194,6 +300,73 @@ class FakeUserRepo:
         u = self.db.users[user_id]
         self.db.users[user_id] = User(
             u.id, u.telegram_id, u.username, u.status, u.created_at, u.referred_by, when
+        )
+
+    async def get_two_factor(self, user_id: int) -> TwoFactorState:
+        tf = self.db.two_factor.get(user_id)
+        if tf is None:
+            return TwoFactorState(secret=None, enabled=False)
+        return TwoFactorState(secret=tf["secret"], enabled=tf["enabled"])
+
+    async def set_two_factor_secret(self, user_id: int, secret: str) -> None:
+        self.db.two_factor[user_id] = {"secret": secret, "enabled": False}
+
+    async def set_two_factor_enabled(self, user_id: int, enabled: bool) -> None:
+        tf = self.db.two_factor.get(user_id, {"secret": None, "enabled": False})
+        tf["enabled"] = enabled
+        if not enabled:
+            tf["secret"] = None
+        self.db.two_factor[user_id] = tf
+
+
+class FakeWithdrawalAddressRepo:
+    def __init__(self, db: FakeDB) -> None:
+        self.db = db
+
+    def _view(self, a: dict[str, Any]) -> WithdrawalAddressView:
+        return WithdrawalAddressView(
+            id=a["id"], address=a["address"], label=a["label"], created_at=a["created_at"]
+        )
+
+    async def add_address(
+        self, user_id: int, address: str, label: str | None
+    ) -> WithdrawalAddressView:
+        for a in self.db.withdrawal_addresses.values():
+            if a["user_id"] == user_id and a["address"] == address:
+                return self._view(a)
+        aid = self.db.next_withdrawal_address
+        self.db.next_withdrawal_address += 1
+        a = {
+            "id": aid,
+            "user_id": user_id,
+            "address": address,
+            "label": label,
+            "created_at": datetime(2026, 5, 31, 12, 0, tzinfo=UTC),
+        }
+        self.db.withdrawal_addresses[aid] = a
+        return self._view(a)
+
+    async def list_addresses(self, user_id: int) -> list[WithdrawalAddressView]:
+        rows = [a for a in self.db.withdrawal_addresses.values() if a["user_id"] == user_id]
+        rows.sort(key=lambda a: a["id"], reverse=True)
+        return [self._view(a) for a in rows]
+
+    async def remove_address(self, user_id: int, address_id: int) -> bool:
+        a = self.db.withdrawal_addresses.get(address_id)
+        if a is None or a["user_id"] != user_id:
+            return False
+        del self.db.withdrawal_addresses[address_id]
+        return True
+
+    async def count(self, user_id: int) -> int:
+        return sum(1 for a in self.db.withdrawal_addresses.values() if a["user_id"] == user_id)
+
+    async def is_allowed(self, user_id: int, address: str) -> bool:
+        if await self.count(user_id) == 0:
+            return True
+        return any(
+            a["user_id"] == user_id and a["address"] == address
+            for a in self.db.withdrawal_addresses.values()
         )
 
 
@@ -468,6 +641,7 @@ class FakeDepositRepo:
             amount=d["amount"],
             confirmations=d["confirmations"],
             status=DepositStatus(d["status"]),
+            detected_at=d.get("detected_at"),
         )
 
     async def upsert_detected(
@@ -485,6 +659,7 @@ class FakeDepositRepo:
             "amount": amount,
             "confirmations": confirmations,
             "status": "detected",
+            "detected_at": self.clock.now(),
         }
         self.db.next_deposit += 1
         self.db.deposits.append(d)
@@ -500,8 +675,27 @@ class FakeDepositRepo:
             if d["id"] == deposit_id:
                 d["status"] = "credited"
 
+    async def mark_orphaned(self, deposit_id: int) -> None:
+        for d in self.db.deposits:
+            if d["id"] == deposit_id and d["status"] != "credited":
+                d["status"] = "orphaned"
+
+    async def mark_flagged(self, deposit_id: int) -> None:
+        for d in self.db.deposits:
+            if d["id"] == deposit_id and d["status"] != "credited":
+                d["status"] = "flagged"
+
     async def pending(self) -> list[DepositRow]:
         return [self._row(d) for d in self.db.deposits if d["status"] in ("detected", "confirmed")]
+
+    async def stale_pending(self, older_than: datetime) -> list[DepositRow]:
+        return [
+            self._row(d)
+            for d in self.db.deposits
+            if d["status"] in ("detected", "confirmed")
+            and d.get("detected_at") is not None
+            and d["detected_at"] < older_than
+        ]
 
     async def list_for_user(self, user_id: int, limit: int) -> list[TxView]:
         return [
@@ -537,6 +731,7 @@ class FakeWithdrawalRepo:
             status=WithdrawalStatus(w["status"]),
             tx_hash=w["tx_hash"],
             idempotency_key=w["idempotency_key"],
+            created_at=w.get("created_at"),
         )
 
     async def create(
@@ -617,6 +812,21 @@ class FakeWithdrawalRepo:
             if w["status"] not in ("failed", "refunded"):
                 total = total + w["amount"]
         return total
+
+    async def recent_velocity(
+        self, user_id: int, since: datetime, currency: Currency
+    ) -> WithdrawalVelocity:
+        count = 0
+        total = Money.zero(currency)
+        for w in self.db.withdrawals.values():
+            if w["user_id"] != user_id or w["status"] in ("failed", "refunded"):
+                continue
+            created = w.get("created_at")
+            if created is not None and created < since:
+                continue
+            count += 1
+            total = total + w["amount"]
+        return WithdrawalVelocity(count=count, total=total)
 
 
 class FakeOutboxRepo:
@@ -733,6 +943,7 @@ class FakeUnitOfWork:
         self.crash = FakeCrashRepo(db, clock)
         self.deposits = FakeDepositRepo(db, clock)
         self.withdrawals = FakeWithdrawalRepo(db, clock)
+        self.withdrawal_addresses = FakeWithdrawalAddressRepo(db)
         self.outbox = FakeOutboxRepo(db)
         self.rg = FakeRGRepo(db)
         self.audit = FakeAuditRepo(db)

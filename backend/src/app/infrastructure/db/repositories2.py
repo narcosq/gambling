@@ -10,11 +10,13 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.application.dto import LeaderboardEntry, TxView
+from app.application.dto import LeaderboardEntry, TxView, WithdrawalAddressView
 from app.application.ports import CrashRoundRow, DepositRow, WithdrawalRow
+from app.domain.aml import WithdrawalVelocity
 from app.domain.entities import DepositStatus, WithdrawalStatus
 from app.domain.money import Currency, Money
 from app.domain.responsible_gaming import RGLimits
+from app.infrastructure.crypto import SeedCipher, get_seed_cipher
 from app.infrastructure.db import models as m
 
 
@@ -23,13 +25,14 @@ def _money(value: Decimal | None, currency: Currency = Currency.USDT) -> Money:
 
 
 class CrashRepo:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, cipher: SeedCipher | None = None) -> None:
         self._s = session
+        self._cipher = cipher if cipher is not None else get_seed_cipher()
 
     def _to_row(self, r: m.CrashRoundModel) -> CrashRoundRow:
         return CrashRoundRow(
             id=r.id,
-            server_seed_hex=r.server_seed_enc,
+            server_seed_hex=self._cipher.open(r.server_seed_enc),
             seed_hash=r.seed_hash,
             crash_point=r.crash_point,
             status=r.status,
@@ -42,7 +45,7 @@ class CrashRepo:
         self, server_seed_hex: str, seed_hash: str, crash_point: Decimal, prev_hash: str | None
     ) -> CrashRoundRow:
         row = m.CrashRoundModel(
-            server_seed_enc=server_seed_hex,
+            server_seed_enc=self._cipher.seal(server_seed_hex),
             seed_hash=seed_hash,
             crash_point=crash_point,
             status="betting",
@@ -190,6 +193,7 @@ class DepositRepo:
             amount=_money(r.amount),
             confirmations=r.confirmations,
             status=DepositStatus(r.status),
+            detected_at=r.detected_at,
         )
 
     async def memo_for_user(self, user_id: int) -> str:
@@ -248,12 +252,44 @@ class DepositRepo:
             .values(status="credited", credited_at=func.now())
         )
 
+    async def mark_orphaned(self, deposit_id: int) -> None:
+        # Never override a credited deposit: a credit means money already moved.
+        await self._s.execute(
+            update(m.DepositModel)
+            .where(and_(m.DepositModel.id == deposit_id, m.DepositModel.status != "credited"))
+            .values(status="orphaned")
+        )
+
+    async def mark_flagged(self, deposit_id: int) -> None:
+        await self._s.execute(
+            update(m.DepositModel)
+            .where(and_(m.DepositModel.id == deposit_id, m.DepositModel.status != "credited"))
+            .values(status="flagged")
+        )
+
     async def pending(self) -> list[DepositRow]:
         rows = (
             (
                 await self._s.execute(
                     select(m.DepositModel).where(
                         m.DepositModel.status.in_(("detected", "confirmed"))
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [self._to_row(r) for r in rows]
+
+    async def stale_pending(self, older_than: datetime) -> list[DepositRow]:
+        rows = (
+            (
+                await self._s.execute(
+                    select(m.DepositModel).where(
+                        and_(
+                            m.DepositModel.status.in_(("detected", "confirmed")),
+                            m.DepositModel.detected_at < older_than,
+                        )
                     )
                 )
             )
@@ -306,6 +342,7 @@ class WithdrawalRepo:
             status=WithdrawalStatus(r.status),
             tx_hash=r.tx_hash,
             idempotency_key=r.idempotency_key,
+            created_at=r.created_at,
         )
 
     async def create(
@@ -423,6 +460,113 @@ class WithdrawalRepo:
             )
         ).scalar_one()
         return _money(Decimal(val), currency)
+
+    async def recent_velocity(
+        self, user_id: int, since: datetime, currency: Currency
+    ) -> WithdrawalVelocity:
+        row = (
+            await self._s.execute(
+                select(
+                    func.count(m.WithdrawalModel.id),
+                    func.coalesce(func.sum(m.WithdrawalModel.amount), 0),
+                ).where(
+                    and_(
+                        m.WithdrawalModel.user_id == user_id,
+                        m.WithdrawalModel.created_at >= since,
+                        m.WithdrawalModel.status.notin_(["failed", "refunded"]),
+                    )
+                )
+            )
+        ).one()
+        count, total = int(row[0]), Decimal(row[1])
+        return WithdrawalVelocity(count=count, total=_money(total, currency))
+
+
+class WithdrawalAddressRepo:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    def _to_view(self, r: m.WithdrawalAddressModel) -> WithdrawalAddressView:
+        return WithdrawalAddressView(
+            id=r.id, address=r.address, label=r.label, created_at=r.created_at
+        )
+
+    async def add_address(
+        self, user_id: int, address: str, label: str | None
+    ) -> WithdrawalAddressView:
+        existing = (
+            await self._s.execute(
+                select(m.WithdrawalAddressModel).where(
+                    and_(
+                        m.WithdrawalAddressModel.user_id == user_id,
+                        m.WithdrawalAddressModel.address == address,
+                    )
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return self._to_view(existing)
+        row = m.WithdrawalAddressModel(user_id=user_id, address=address, label=label)
+        self._s.add(row)
+        await self._s.flush()
+        return self._to_view(row)
+
+    async def list_addresses(self, user_id: int) -> list[WithdrawalAddressView]:
+        rows = (
+            (
+                await self._s.execute(
+                    select(m.WithdrawalAddressModel)
+                    .where(m.WithdrawalAddressModel.user_id == user_id)
+                    .order_by(m.WithdrawalAddressModel.id.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [self._to_view(r) for r in rows]
+
+    async def remove_address(self, user_id: int, address_id: int) -> bool:
+        row = (
+            await self._s.execute(
+                select(m.WithdrawalAddressModel).where(
+                    and_(
+                        m.WithdrawalAddressModel.id == address_id,
+                        m.WithdrawalAddressModel.user_id == user_id,
+                    )
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return False
+        await self._s.delete(row)
+        await self._s.flush()
+        return True
+
+    async def count(self, user_id: int) -> int:
+        val = (
+            await self._s.execute(
+                select(func.count())
+                .select_from(m.WithdrawalAddressModel)
+                .where(m.WithdrawalAddressModel.user_id == user_id)
+            )
+        ).scalar_one()
+        return int(val)
+
+    async def is_allowed(self, user_id: int, address: str) -> bool:
+        # Back-compat: an empty allow-list permits any (otherwise-valid) address.
+        if await self.count(user_id) == 0:
+            return True
+        match = (
+            await self._s.execute(
+                select(m.WithdrawalAddressModel.id).where(
+                    and_(
+                        m.WithdrawalAddressModel.user_id == user_id,
+                        m.WithdrawalAddressModel.address == address,
+                    )
+                )
+            )
+        ).scalar_one_or_none()
+        return match is not None
 
 
 class OutboxRepo:

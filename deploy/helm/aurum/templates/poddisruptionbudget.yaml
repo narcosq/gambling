@@ -1,0 +1,29 @@
+{{- if .Values.api.podDisruptionBudget.enabled -}}
+{{- $component := "api" -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "aurum.componentFullname" (dict "ctx" . "component" $component) }}
+  labels:
+    {{- include "aurum.componentLabels" (dict "ctx" . "component" $component) | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.api.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "aurum.componentSelectorLabels" (dict "ctx" . "component" $component) | nindent 6 }}
+{{- end }}
+{{- if .Values.web.podDisruptionBudget.enabled }}
+{{- $component := "web" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "aurum.componentFullname" (dict "ctx" . "component" $component) }}
+  labels:
+    {{- include "aurum.componentLabels" (dict "ctx" . "component" $component) | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.web.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "aurum.componentSelectorLabels" (dict "ctx" . "component" $component) | nindent 6 }}
+{{- end }}

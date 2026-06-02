@@ -21,12 +21,14 @@ from app.application.ports import (
     PostedTransaction,
     RoundRow,
     SeedRow,
+    TwoFactorState,
 )
 from app.domain.entities import User, UserStatus
 from app.domain.errors import FairnessError, InsufficientFunds, RoundNotFound
 from app.domain.ledger import AccountRef, AccountType, LedgerTransaction
 from app.domain.money import Currency, Money
 from app.domain.responsible_gaming import DailyTotals
+from app.infrastructure.crypto import SeedCipher, get_seed_cipher
 from app.infrastructure.db import models as m
 
 
@@ -47,8 +49,9 @@ def _to_user(row: m.UserModel) -> User:
 
 
 class UserRepo:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, cipher: SeedCipher | None = None) -> None:
         self._s = session
+        self._cipher = cipher if cipher is not None else get_seed_cipher()
 
     async def get(self, user_id: int) -> User | None:
         row = await self._s.get(m.UserModel, user_id)
@@ -77,6 +80,26 @@ class UserRepo:
         await self._s.execute(
             update(m.UserModel).where(m.UserModel.id == user_id).values(age_ack_at=when)
         )
+
+    async def get_two_factor(self, user_id: int) -> TwoFactorState:
+        row = await self._s.get(m.UserModel, user_id)
+        if row is None:
+            return TwoFactorState(secret=None, enabled=False)
+        secret = self._cipher.open(row.totp_secret_enc) if row.totp_secret_enc else None
+        return TwoFactorState(secret=secret, enabled=row.totp_enabled)
+
+    async def set_two_factor_secret(self, user_id: int, secret: str) -> None:
+        await self._s.execute(
+            update(m.UserModel)
+            .where(m.UserModel.id == user_id)
+            .values(totp_secret_enc=self._cipher.seal(secret), totp_enabled=False)
+        )
+
+    async def set_two_factor_enabled(self, user_id: int, enabled: bool) -> None:
+        values: dict[str, Any] = {"totp_enabled": enabled}
+        if not enabled:
+            values["totp_secret_enc"] = None
+        await self._s.execute(update(m.UserModel).where(m.UserModel.id == user_id).values(**values))
 
 
 class LedgerRepo:
@@ -304,14 +327,23 @@ class LedgerRepo:
 
 
 class FairnessRepo:
-    def __init__(self, session: AsyncSession) -> None:
+    """Persists fairness seeds with the server seed encrypted at rest.
+
+    ``server_seed_enc`` stores a ``v1:`` ciphertext token; reads transparently
+    decrypt it back to the plaintext hex the fairness/games code expects (and that
+    rotate/reveal surface to the user). Legacy plaintext rows decrypt as-is and
+    re-seal on the next write.
+    """
+
+    def __init__(self, session: AsyncSession, cipher: SeedCipher | None = None) -> None:
         self._s = session
+        self._cipher = cipher if cipher is not None else get_seed_cipher()
 
     def _to_row(self, r: m.FairnessSeedModel) -> SeedRow:
         return SeedRow(
             id=r.id,
             user_id=r.user_id,
-            server_seed_hex=r.server_seed_enc,
+            server_seed_hex=self._cipher.open(r.server_seed_enc),
             server_seed_hash=r.server_seed_hash,
             client_seed=r.client_seed,
             nonce=r.nonce,
@@ -338,7 +370,7 @@ class FairnessRepo:
     ) -> SeedRow:
         row = m.FairnessSeedModel(
             user_id=user_id,
-            server_seed_enc=server_seed_hex,
+            server_seed_enc=self._cipher.seal(server_seed_hex),
             server_seed_hash=server_seed_hash,
             client_seed=client_seed,
             nonce=0,

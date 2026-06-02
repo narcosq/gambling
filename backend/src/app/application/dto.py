@@ -151,3 +151,23 @@ class CrashRoundView:
     multiplier: Decimal
     server_seed_hash: str
     history: list[Decimal] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class TwoFactorEnrollment:
+    """Result of starting TOTP enrollment: the shared secret + provisioning URI.
+
+    The secret is shown once so the user can store it manually; the URI is rendered
+    as a QR code by the client. Enrollment is pending until a code is confirmed.
+    """
+
+    secret: str
+    otpauth_uri: str
+
+
+@dataclass(frozen=True, slots=True)
+class WithdrawalAddressView:
+    id: int
+    address: str
+    label: str | None
+    created_at: datetime

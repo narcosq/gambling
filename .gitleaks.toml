@@ -1,0 +1,64 @@
+# Gitleaks configuration for AURUM.
+# Gitleaks scans the working tree / git history for committed secrets and FAILS
+# the build on any real finding. We extend the upstream default ruleset (which
+# already covers AWS keys, GitHub/GitLab tokens, private keys, JWTs, Stripe,
+# Telegram bot tokens, etc.) and add a tightly-scoped allowlist for the
+# DOCUMENTED, intentionally-public dev placeholders that ship in this repo.
+#
+# Run locally with:  gitleaks detect --source . --config .gitleaks.toml
+title = "AURUM gitleaks config"
+
+# Pull in gitleaks' maintained default rules so we never weaken coverage.
+[extend]
+useDefault = true
+
+# --- Custom rule: AURUM hot-wallet mnemonic --------------------------------
+# A real BIP-39 hot-wallet mnemonic in AURUM_HOT_WALLET_MNEMONIC would let an
+# attacker drain funds — treat any non-empty assignment as a hard finding.
+[[rules]]
+id = "aurum-hot-wallet-mnemonic"
+description = "AURUM hot-wallet BIP-39 mnemonic"
+# 12+ lowercase words after the env var = almost certainly a real seed phrase.
+regex = '''(?i)AURUM_HOT_WALLET_MNEMONIC\s*[:=]\s*["']?([a-z]+\s+){11,}[a-z]+'''
+keywords = ["AURUM_HOT_WALLET_MNEMONIC"]
+[rules.allowlist]
+# The .env.example ships this var EMPTY, which the regex above won't match, but
+# guard the example file explicitly for safety.
+paths = ['''\.env\.example$''']
+
+# --- Global allowlist: documented dev-only placeholders --------------------
+[allowlist]
+description = "Documented, non-functional dev defaults that are safe to commit"
+
+# Files that contain ONLY intentional placeholders / dev defaults.
+paths = [
+  '''\.env\.example$''',
+  '''docker-compose\.ya?ml$''',
+  '''(^|/)README\.md$''',
+  '''(^|/)docs/''',
+]
+
+# Specific placeholder values that appear in the repo by design. These are the
+# insecure-by-default dev credentials called out in .env.example / compose, NOT
+# real secrets. Matching is on the secret value, anchored to be hard to abuse.
+regexes = [
+  # The well-known dev JWT secret shipped as a default in compose / .env.example.
+  '''dev-insecure-change-me-0123456789abcdef''',
+  # The fake BotFather token used by the local dev auth bypass.
+  '''123456:dev-bot-token''',
+  # Placeholder TON addresses (clearly non-functional "Placeholder000..." values).
+  '''EQ[A-Za-z0-9_-]*Placeholder0+''',
+  # Local Postgres dev creds (aurum:aurum@...) — not a production secret.
+  '''postgresql\+asyncpg://aurum:aurum@''',
+]
+
+# Common ignorable stopwords so example/sample/dummy values don't trip rules.
+stopwords = [
+  "example",
+  "placeholder",
+  "changeme",
+  "change-me",
+  "dummy",
+  "sample",
+  "insecure",
+]

@@ -1,0 +1,63 @@
+# ============================================================================
+# AURUM — Traefik DYNAMIC configuration: reusable middlewares.
+# Hot-reloaded by the file provider (watch: true). Referenced from the Docker
+# labels in docker-compose.prod.yml, e.g.
+#     traefik.http.routers.<r>.middlewares=aurum-security@file,aurum-gzip@file
+# ============================================================================
+
+http:
+  middlewares:
+
+    # --- HTTP security headers (HSTS, anti-clickjacking, no MIME sniffing) ---
+    aurum-security-headers:
+      headers:
+        # Force HTTPS for 2 years incl. subdomains; eligible for preload list.
+        stsSeconds: 63072000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        # Block framing (clickjacking) and MIME sniffing.
+        frameDeny: true
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+        # Lock down powerful browser features the Mini App does not use.
+        permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=()"
+        # Strip server-fingerprinting hints.
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+        # Telegram WebApp must be embeddable inside Telegram; allow only that
+        # ancestor plus self. Tighten/extend if you embed elsewhere.
+        contentSecurityPolicy: >-
+          frame-ancestors 'self' https://web.telegram.org https://*.telegram.org;
+          base-uri 'self';
+          object-src 'none'
+
+    # --- gzip compression for text/JSON responses ---
+    aurum-gzip:
+      compress:
+        # Do not waste CPU compressing tiny payloads.
+        minResponseBodyBytes: 1024
+
+    # --- coarse per-source rate limit at the edge (app has its own limiter) ---
+    aurum-ratelimit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1s
+
+    # --- API chain (security + gzip + rate limit), reused by the api router ---
+    aurum-api-chain:
+      chain:
+        middlewares:
+          - aurum-security-headers
+          - aurum-gzip
+          - aurum-ratelimit
+
+    # --- Web chain (security + gzip), reused by the web router ---
+    aurum-web-chain:
+      chain:
+        middlewares:
+          - aurum-security-headers
+          - aurum-gzip

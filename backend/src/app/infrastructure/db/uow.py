@@ -18,6 +18,7 @@ from app.application.ports import (
     StatsRepository,
     UnitOfWork,
     UserRepository,
+    WithdrawalAddressRepository,
     WithdrawalRepository,
 )
 from app.infrastructure.db.repositories import (
@@ -33,6 +34,7 @@ from app.infrastructure.db.repositories2 import (
     OutboxRepo,
     RGRepo,
     StatsRepo,
+    WithdrawalAddressRepo,
     WithdrawalRepo,
 )
 
@@ -47,6 +49,7 @@ class SqlAlchemyUnitOfWork:
     crash: CrashRepository
     deposits: DepositRepository
     withdrawals: WithdrawalRepository
+    withdrawal_addresses: WithdrawalAddressRepository
     outbox: OutboxRepository
     rg: RGRepository
     audit: AuditRepository
@@ -66,6 +69,7 @@ class SqlAlchemyUnitOfWork:
         self.crash = CrashRepo(session)
         self.deposits = DepositRepo(session)
         self.withdrawals = WithdrawalRepo(session)
+        self.withdrawal_addresses = WithdrawalAddressRepo(session)
         self.outbox = OutboxRepo(session)
         self.rg = RGRepo(session)
         self.audit = AuditRepo(session)

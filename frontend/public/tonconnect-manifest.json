@@ -1,5 +1,7 @@
 {
-  "url": "http://localhost:5173",
+  "url": "https://app.aurum.example",
   "name": "AURUM",
-  "iconUrl": "http://localhost:5173/icon.png"
+  "iconUrl": "https://app.aurum.example/icon.png",
+  "termsOfUseUrl": "https://app.aurum.example/terms",
+  "privacyPolicyUrl": "https://app.aurum.example/privacy"
 }

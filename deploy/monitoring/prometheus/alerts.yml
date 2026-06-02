@@ -1,0 +1,155 @@
+# AURUM — Prometheus alerting rules.
+#
+# These rules reference the `aurum_*` metric families exported by the api/worker
+# processes. The names follow the convention established by the existing
+# `aurum_http_requests_total` counter:
+#
+#   aurum_http_requests_total{method,path,status}        counter
+#   aurum_http_request_duration_seconds_bucket{...}      histogram
+#   aurum_bets_total{game}                               counter
+#   aurum_bet_stake_usdt_total{game}                     counter
+#   aurum_ggr_usdt                                       gauge   (= balance(HOUSE)+FEES)
+#   aurum_deposits_credited_total                        counter
+#   aurum_withdrawals_total{status}                      counter  (confirmed|refunded)
+#   aurum_withdrawals_processed_total                    counter  (any terminal outcome)
+#   aurum_ledger_conserved                               gauge   (1 = Σ accounts == 0)
+#   aurum_ledger_imbalance_usdt                          gauge   (|Σ accounts|, should be 0)
+#   aurum_reconciliation_last_success_timestamp_seconds  gauge
+#   aurum_deposit_watcher_last_run_timestamp_seconds     gauge
+#   aurum_withdrawal_processor_last_run_timestamp_seconds gauge
+#   aurum_withdrawals_enabled                            gauge   (0 = circuit breaker tripped)
+#   aurum_crash_round_started_timestamp_seconds          gauge
+#   aurum_crash_round_duration_seconds_bucket{...}       histogram
+#   aurum_crash_rounds_total                             counter
+
+groups:
+  - name: aurum-availability
+    rules:
+      - alert: ApiDown
+        expr: up{job="aurum-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: "AURUM API is down"
+          description: >-
+            The api target {{ $labels.instance }} has been unreachable to
+            Prometheus for more than 1 minute. Players cannot bet, deposit, or
+            withdraw.
+
+      - alert: HighErrorRate
+        expr: >-
+          (
+            sum(rate(aurum_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(aurum_http_requests_total[5m])), 1)
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: "High API 5xx error rate (>5%)"
+          description: >-
+            More than 5% of HTTP responses are 5xx over the last 5 minutes
+            (current: {{ $value | humanizePercentage }}).
+
+  - name: aurum-money-integrity
+    rules:
+      # The single most important invariant: Σ(all ledger account balances) == 0.
+      # The reconciliation worker logs `ledger_not_conserved` and should also set
+      # this gauge to 0 when the invariant breaks.
+      - alert: LedgerNotConserved
+        expr: aurum_ledger_conserved == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: worker
+          page: "true"
+        annotations:
+          summary: "Ledger is NOT conserved — money invariant broken"
+          description: >-
+            Σ(all ledger account balances) != 0 (aurum_ledger_conserved == 0).
+            Check aurum_ledger_imbalance_usdt for the magnitude. Freeze
+            withdrawals and investigate immediately.
+
+      # Reconciliation hasn't reported a successful run recently (worker stuck/crashed).
+      - alert: ReconciliationStalled
+        expr: >-
+          time() - max(aurum_reconciliation_last_success_timestamp_seconds) > 300
+        for: 2m
+        labels:
+          severity: warning
+          service: worker
+        annotations:
+          summary: "Reconciliation job stalled"
+          description: >-
+            No successful reconciliation run in over 5 minutes. The ledger
+            conservation invariant is currently unverified.
+
+  - name: aurum-withdrawals
+    rules:
+      # Circuit breaker / kill-switch for outbound payments is engaged.
+      - alert: WithdrawalsHalted
+        expr: aurum_withdrawals_enabled == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: worker
+        annotations:
+          summary: "Withdrawals are halted"
+          description: >-
+            The withdrawal processor circuit breaker is OPEN
+            (aurum_withdrawals_enabled == 0). No outbound payments are being
+            broadcast. This may be intentional (manual kill-switch) or a
+            tripped breaker — confirm which.
+
+      # Too many withdrawals ending in refund/failure relative to total processed.
+      - alert: HighWithdrawalFailureRate
+        expr: >-
+          (
+            sum(rate(aurum_withdrawals_total{status="refunded"}[15m]))
+            /
+            clamp_min(sum(rate(aurum_withdrawals_processed_total[15m])), 1)
+          ) > 0.2
+        for: 10m
+        labels:
+          severity: warning
+          service: worker
+        annotations:
+          summary: "High withdrawal failure rate (>20%)"
+          description: >-
+            More than 20% of processed withdrawals are being refunded/failed
+            over the last 15 minutes (current: {{ $value | humanizePercentage }}).
+            Likely an on-chain broadcast or hot-wallet problem.
+
+  - name: aurum-workers
+    rules:
+      # The deposit watcher loop has not ticked recently → deposits not credited.
+      - alert: DepositWatcherStalled
+        expr: >-
+          time() - max(aurum_deposit_watcher_last_run_timestamp_seconds) > 120
+        for: 2m
+        labels:
+          severity: critical
+          service: worker
+        annotations:
+          summary: "Deposit watcher stalled"
+          description: >-
+            The deposit-watcher loop has not run for over 2 minutes. Incoming
+            jetton transfers will not be credited to users.
+
+      # The crash engine round loop has stopped advancing.
+      - alert: CrashEngineStalled
+        expr: >-
+          time() - max(aurum_crash_round_started_timestamp_seconds) > 60
+        for: 1m
+        labels:
+          severity: critical
+          service: worker
+        annotations:
+          summary: "Crash engine stalled"
+          description: >-
+            No new crash round has started in over 60 seconds. The authoritative
+            crash loop has likely crashed or deadlocked; the live game is frozen.
