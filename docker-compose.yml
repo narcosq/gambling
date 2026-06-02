@@ -1,0 +1,104 @@
+# AURUM — full local stack: postgres, redis, migrations, api, bot, worker, mini app.
+# Brings the whole system up against a FAKE TON chain (no real credentials needed):
+#   docker compose up --build
+# Then open the Mini App at http://localhost:5173 and the API docs at
+# http://localhost:8000/docs.
+
+x-backend-env: &backend-env
+  AURUM_ENV: ${AURUM_ENV:-local}
+  AURUM_DATABASE_URL: postgresql+asyncpg://aurum:aurum@postgres:5432/aurum
+  AURUM_REDIS_URL: redis://redis:6379/0
+  AURUM_JWT_SECRET: ${AURUM_JWT_SECRET:-dev-insecure-change-me-0123456789abcdef}
+  AURUM_TELEGRAM_BOT_TOKEN: ${AURUM_TELEGRAM_BOT_TOKEN:-123456:dev-bot-token}
+  AURUM_TON_NETWORK: ${AURUM_TON_NETWORK:-fake}
+  AURUM_WEBAPP_URL: ${AURUM_WEBAPP_URL:-http://localhost:5173}
+  AURUM_CORS_ORIGINS: ${AURUM_CORS_ORIGINS:-*}
+  AURUM_LOG_JSON: ${AURUM_LOG_JSON:-true}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: aurum
+      POSTGRES_PASSWORD: aurum
+      POSTGRES_DB: aurum
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aurum"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    command: ["aurum-api"]
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+
+  worker:
+    build: ./backend
+    command: ["aurum-worker"]
+    environment: *backend-env
+    depends_on:
+      api:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+
+  bot:
+    build: ./backend
+    command: ["aurum-bot"]
+    environment: *backend-env
+    depends_on:
+      api:
+        condition: service_started
+
+  webapp:
+    build:
+      context: ./frontend
+      args:
+        VITE_USE_MOCKS: ${VITE_USE_MOCKS:-false}
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+        VITE_WS_URL: ${VITE_WS_URL:-ws://localhost:8000}
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  pgdata:

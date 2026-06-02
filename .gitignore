@@ -1,0 +1,28 @@
+# secrets
+.env
+*.pem
+*.key
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# node
+node_modules/
+frontend/dist/
+.vite/
+coverage/
+*.log
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

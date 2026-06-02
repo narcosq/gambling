@@ -1,0 +1,148 @@
+[project]
+name = "aurum-casino"
+version = "1.0.0"
+description = "AURUM — Telegram Mini App crypto casino backend (TON/USDT, provably fair, double-entry ledger)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+authors = [{ name = "AURUM" }]
+
+dependencies = [
+    "fastapi>=0.115,<0.116",
+    "uvicorn[standard]>=0.32,<0.33",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.6,<3",
+    "sqlalchemy[asyncio]>=2.0.36,<2.1",
+    "asyncpg>=0.30,<0.31",
+    "alembic>=1.14,<1.15",
+    "redis>=5.2,<6",
+    "aiogram>=3.15,<3.16",
+    "pyjwt>=2.10,<3",
+    "structlog>=24.4,<25",
+    "httpx>=0.28,<0.29",
+    "tenacity>=9.0,<10",
+    "prometheus-client>=0.21,<0.22",
+    "orjson>=3.10,<4",
+    "python-multipart>=0.0.12,<0.1",
+]
+
+[project.optional-dependencies]
+ton = [
+    # Real on-chain signing. Optional: the fake adapter needs none of this,
+    # so local/CI runs and tests work without native crypto deps.
+    "pytoniq>=0.1.39 ; python_version < '3.13'",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<9",
+    "pytest-asyncio>=0.24,<0.25",
+    "pytest-cov>=6.0,<7",
+    "hypothesis>=6.119,<7",
+    "aiosqlite>=0.20,<0.21",
+    "ruff>=0.8,<0.9",
+    "mypy>=1.13,<2",
+    "asgi-lifespan>=2.1,<3",
+]
+
+[project.scripts]
+aurum-api = "app.presentation.api.main:run"
+aurum-bot = "app.presentation.bot.main:run"
+aurum-worker = "app.presentation.worker.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/app"]
+
+[tool.uv]
+package = true
+
+# ----------------------------------------------------------------------------
+# Ruff — lint + format
+# ----------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",      # pycodestyle / pyflakes
+    "I",                # isort
+    "N",                # pep8-naming
+    "UP",               # pyupgrade
+    "B",                # bugbear
+    "C4",               # comprehensions
+    "SIM",              # simplify
+    "RUF",              # ruff-specific
+    "ASYNC",            # async pitfalls
+    "PL",               # pylint subset
+]
+ignore = [
+    "PLR0913",  # too many arguments — DI-heavy use cases legitimately need them
+    "PLR2004",  # magic value — pervasive in game math / tests
+    "B008",     # function call in default arg — FastAPI Depends idiom
+    "PLR0915",  # too many statements — some engine loops are long but cohesive
+    "PLR0911",  # too many returns — match-based dispatch is clearer flat
+    "PLR0912",  # too many branches — ditto
+    "PLC0415",  # import outside top-level — used for optional/lazy deps
+    "N818",     # exception names: domain errors read as nouns (InsufficientFunds)
+    "N812",     # `from app.domain import ledger as L` — deliberate, readable alias
+    "RUF001", "RUF002", "RUF003",  # ambiguous unicode — × → — are intentional in prose
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "S101", "PLC2701", "N812"]
+"alembic/**" = ["E501", "F401", "N999"]
+"scripts/**" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+# ----------------------------------------------------------------------------
+# mypy --strict
+# ----------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["app"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+warn_no_return = true
+show_error_codes = true
+disallow_untyped_decorators = false   # FastAPI/pytest decorators are untyped
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["pytoniq.*", "pytoniq_core.*", "asgi_lifespan.*", "aiogram.*", "pytest_asyncio.*"]
+ignore_missing_imports = true
+
+# ----------------------------------------------------------------------------
+# pytest
+# ----------------------------------------------------------------------------
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-q --strict-markers --cov=app.domain --cov=app.application --cov-report=term-missing --cov-fail-under=85"
+markers = [
+    "integration: requires a real Postgres/Redis (skipped if unavailable)",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+omit = ["*/presentation/*/main.py", "*/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false

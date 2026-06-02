@@ -1,0 +1,111 @@
+/* AURUM global stylesheet.
+   Order matters: tokens (CSS variables) → component/layout styles → tailwind utilities. */
+@import './tokens.css';
+@import './app.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================
+   ROOT / PHONE FRAME (browser-dev mode)
+   In Telegram the app fills the viewport; in a browser we render a
+   centered phone frame matching the prototype's overview canvas.
+   ============================================================ */
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: #000;
+}
+
+/* full-bleed when running inside Telegram */
+.aurum-root {
+  height: 100%;
+  width: 100%;
+}
+
+/* phone-frame wrapper for browser development */
+.aurum-frame-bg {
+  min-height: 100vh;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px 0;
+  background:
+    radial-gradient(60% 60% at 50% 0%, rgba(212, 175, 55, 0.06), transparent 70%),
+    #050609;
+}
+
+.aurum-phone {
+  position: relative;
+  width: 390px;
+  max-width: 100%;
+  height: 844px;
+  max-height: calc(100vh - 48px);
+  border-radius: 44px;
+  background: var(--bg-0);
+  box-shadow:
+    0 0 0 11px #14161c,
+    0 0 0 13px #2a2d36,
+    0 40px 90px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+/* notch */
+.aurum-phone::after {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 120px;
+  height: 26px;
+  border-radius: 0 0 16px 16px;
+  background: #000;
+  z-index: 50;
+  pointer-events: none;
+}
+
+/* reduced-motion: tame the looping animations */
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track,
+  .pill-live .dot,
+  .skel,
+  .spinner {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  * {
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* native range input theming for Dice slider */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--grad-gold);
+  box-shadow: var(--glow-gold);
+  border: 2px solid var(--bg-1);
+}
+input[type='range']::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: var(--glow-gold);
+  border: 2px solid var(--bg-1);
+}

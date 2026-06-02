@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AURUM — Design Overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles/tokens.css" />
+<link rel="stylesheet" href="styles/app.css" />
+<style>
+  html, body { height: 100%; margin: 0; }
+  .scr-frame { width: 100%; height: 100%; border: 0; display: block; background: var(--bg-0); }
+  /* token/component artboard inner */
+  .ab { background: var(--bg-1); color: var(--text-pri); padding: 22px; height: 100%; font-family: var(--font-body); }
+  .ab h4 { margin: 0 0 16px; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); font-weight: 700; }
+  .sw { border-radius: 12px; height: 64px; border: 1px solid var(--border); display: flex; align-items: flex-end; padding: 8px; }
+  .sw .lab { font-family: var(--font-mono); font-size: 10px; font-weight: 700; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .stk { display: flex; flex-direction: column; gap: 10px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<template id="__bundler_thumbnail">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#0a0a0d"/><rect x="20" y="28" width="26" height="44" rx="5" fill="#d4af37"/><rect x="54" y="28" width="26" height="44" rx="5" fill="#2f3542"/></svg>
+</template>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script type="text/babel" src="design-canvas.jsx"></script>
+<script type="text/babel">
+const W = 390, H = 844;
+function Screen({ id, label, src }) {
+  return (
+    <DCArtboard id={id} label={label} width={W} height={H}>
+      <iframe className="scr-frame" src={src || ("casino.html#" + id)} title={label}></iframe>
+    </DCArtboard>
+  );
+}
+
+function Swatch({ v, name }) {
+  const dark = ["bg-0","bg-1","bg-2","bg-3","bg-4","gold-deep"].includes(v);
+  return <div className="sw" style={{ background: "var(--" + v + ")" }}>
+    <span className="lab" style={{ color: dark ? "var(--text-pri)" : "#0a0d12" }}>{name}</span>
+  </div>;
+}
+
+function Canvas() {
+  return (
+    <DesignCanvas>
+      <DCSection id="entry" title="Entry & Lobby" subtitle="Age-gate onboarding · the lobby with live crash widget, wins ticker, game grid & leaderboard">
+        <DCArtboard id="onboarding" label="Onboarding · age-gate" width={W} height={H}><iframe className="scr-frame" src="casino.html?onboard=1" title="Onboarding"></iframe></DCArtboard>
+        <DCArtboard id="lobby" label="Lobby" width={W} height={H}><iframe className="scr-frame" src="casino.html#lobby" title="Lobby"></iframe></DCArtboard>
+      </DCSection>
+
+      <DCSection id="hero" title="The hero — Crash" subtitle="Live multiplier curve with three treatments (Area · Neon · Ribbon), auto-cashout, live players & past multipliers. Running / cashed-out / crashed states.">
+        <DCArtboard id="crash" label="Crash · live" width={W} height={H}><iframe className="scr-frame" src="casino.html#crash" title="Crash"></iframe></DCArtboard>
+      </DCSection>
+
+      <DCSection id="games" title="Games" subtitle="Five more originals — Mines, Dice, Plinko, Roulette, Slots. All playable, all provably fair.">
+        <DCArtboard id="mines" label="Mines" width={W} height={H}><iframe className="scr-frame" src="casino.html#mines" title="Mines"></iframe></DCArtboard>
+        <DCArtboard id="dice" label="Dice" width={W} height={H}><iframe className="scr-frame" src="casino.html#dice" title="Dice"></iframe></DCArtboard>
+        <DCArtboard id="plinko" label="Plinko" width={W} height={H}><iframe className="scr-frame" src="casino.html#plinko" title="Plinko"></iframe></DCArtboard>
+        <DCArtboard id="roulette" label="Roulette" width={W} height={H}><iframe className="scr-frame" src="casino.html#roulette" title="Roulette"></iframe></DCArtboard>
+        <DCArtboard id="slots" label="Slots" width={W} height={H}><iframe className="scr-frame" src="casino.html#slots" title="Slots"></iframe></DCArtboard>
+      </DCSection>
+
+      <DCSection id="wallet" title="Wallet & Trust" subtitle="Deposit / withdraw, transaction history, and the provably-fair verifier.">
+        <DCArtboard id="wallet" label="Wallet" width={W} height={H}><iframe className="scr-frame" src="casino.html#wallet" title="Wallet"></iframe></DCArtboard>
+        <DCArtboard id="fairness" label="Provably-fair verifier" width={W} height={H}><iframe className="scr-frame" src="casino.html#fairness" title="Fairness"></iframe></DCArtboard>
+      </DCSection>
+
+      <DCSection id="account" title="Account" subtitle="Profile with VIP progress, referral and the responsible-gaming center.">
+        <DCArtboard id="profile" label="Profile · responsible gaming" width={W} height={H}><iframe className="scr-frame" src="casino.html#profile" title="Profile"></iframe></DCArtboard>
+      </DCSection>
+
+      <DCSection id="tokens" title="Design tokens" subtitle="The system the screens are built from.">
+        <DCArtboard id="colors" label="Color" width={400} height={520}>
+          <div className="ab">
+            <h4>Surfaces</h4>
+            <div className="grid3" style={{ marginBottom: 18 }}>
+              <Swatch v="bg-0" name="bg-0" /><Swatch v="bg-1" name="bg-1" /><Swatch v="bg-2" name="bg-2" />
+              <Swatch v="bg-3" name="bg-3" /><Swatch v="bg-4" name="bg-4" />
+            </div>
+            <h4>Brand</h4>
+            <div className="grid3" style={{ marginBottom: 18 }}>
+              <Swatch v="gold" name="gold" /><Swatch v="gold-bright" name="bright" /><Swatch v="champagne" name="champ" />
+            </div>
+            <h4>Semantic</h4>
+            <div className="grid3">
+              <Swatch v="win" name="win" /><Swatch v="loss" name="loss" /><Swatch v="warn" name="warn" />
+              <Swatch v="info" name="info / trust" />
+            </div>
+          </div>
+        </DCArtboard>
+
+        <DCArtboard id="type" label="Typography" width={400} height={420}>
+          <div className="ab">
+            <h4>Helvetica display · JetBrains mono</h4>
+            <div className="stk">
+              <div className="mono" style={{ fontFamily: "var(--font-display)", fontWeight: 800, fontSize: 52, letterSpacing: "-0.03em", color: "var(--gold-bright)", lineHeight: 1 }}>2.41×</div>
+              <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em" }}>Balance display</div>
+              <div style={{ fontSize: 22, fontWeight: 700 }}>Section heading H2</div>
+              <div style={{ fontSize: 15 }}>Body copy — confident, modern, trustworthy. A fintech app that happens to be a casino.</div>
+              <div className="mono" style={{ fontSize: 13, color: "var(--text-sec)" }}>8c4f1e7a93b0d6f2 · mono / hashes</div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 700 }}>Label · uppercase</div>
+            </div>
+          </div>
+        </DCArtboard>
+
+        <DCArtboard id="space" label="Radii · glow · motion" width={400} height={420}>
+          <div className="ab">
+            <h4>Radii</h4>
+            <div className="flex" style={{ gap: 10, marginBottom: 20 }}>
+              {[["sm",10],["md",14],["lg",18],["xl",24]].map(([n,r]) => <div key={n} style={{ flex: 1, height: 56, background: "var(--bg-3)", border: "1px solid var(--border)", borderRadius: r, display: "grid", placeItems: "center", fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-muted)" }}>{n}</div>)}
+            </div>
+            <h4>Elevation & glow</h4>
+            <div className="grid3">
+              <div style={{ height: 60, background: "var(--bg-2)", borderRadius: 14, boxShadow: "var(--shadow-card)" }}></div>
+              <div style={{ height: 60, background: "var(--grad-gold)", borderRadius: 14, boxShadow: "var(--glow-gold)" }}></div>
+              <div style={{ height: 60, background: "var(--win)", borderRadius: 14, boxShadow: "var(--glow-win)" }}></div>
+            </div>
+            <h4 style={{ marginTop: 20 }}>Motion</h4>
+            <div className="mono" style={{ fontSize: 12, color: "var(--text-sec)", lineHeight: 1.7 }}>fast 120ms · mid 220ms · slow 380ms<br/>ease-out cubic-bezier(.2,.8,.2,1)</div>
+          </div>
+        </DCArtboard>
+      </DCSection>
+
+      <DCSection id="components" title="Components" subtitle="Core building blocks.">
+        <DCArtboard id="buttons" label="Buttons & MainButton" width={400} height={340}>
+          <div className="ab">
+            <h4>Buttons</h4>
+            <div className="stk">
+              <div className="flex" style={{ gap: 10 }}>
+                <button className="btn btn-gold btn-block">Primary</button>
+                <button className="btn btn-ghost btn-block">Ghost</button>
+              </div>
+              <button className="btn btn-outline btn-block">Outline / secondary</button>
+              <div style={{ marginTop: 8 }}>
+                <button className="tg-mainbtn" style={{ position: "static" }}>Cash out <span className="mb-sub">· 60.25</span></button>
+              </div>
+              <button className="tg-mainbtn is-win" style={{ position: "static" }}>Cashed 2.41×</button>
+            </div>
+          </div>
+        </DCArtboard>
+
+        <DCArtboard id="pills" label="Pills · chips · badges" width={400} height={300}>
+          <div className="ab">
+            <h4>Pills</h4>
+            <div className="flex" style={{ gap: 8, flexWrap: "wrap", marginBottom: 18 }}>
+              <span className="pill pill-gold">Hot</span>
+              <span className="pill pill-live"><span className="dot"></span>Live</span>
+              <span className="pill pill-win"><span className="dot"></span>+2.41×</span>
+              <span className="pill pill-loss"><span className="dot"></span>Bust</span>
+              <span className="pill pill-info">Provably fair</span>
+              <span className="pill pill-muted">Confirmed</span>
+            </div>
+            <h4>Chips & segmented</h4>
+            <div className="flex" style={{ gap: 8, marginBottom: 14 }}>
+              <button className="chip">½</button><button className="chip">2×</button><button className="chip is-active">Max</button>
+            </div>
+            <div className="seg" style={{ maxWidth: 240 }}>
+              <button className="on">Area</button><button>Neon</button><button>Ribbon</button>
+            </div>
+          </div>
+        </DCArtboard>
+
+        <DCArtboard id="betpanel" label="Bet panel" width={400} height={300}>
+          <div className="ab">
+            <h4>Bet panel</h4>
+            <div className="field" style={{ marginBottom: 10 }}>
+              <div className="flabel">Bet</div>
+              <div className="finput"><span className="mono" style={{ fontWeight: 600, fontSize: 20 }}>25.00</span><span className="unit">USDT</span></div>
+            </div>
+            <div className="readout">
+              <div className="ro"><div className="k">Multiplier</div><div className="v mono">1.98×</div></div>
+              <div className="ro"><div className="k">Win chance</div><div className="v mono">50%</div></div>
+              <div className="ro"><div className="k">Payout</div><div className="v mono win">49.50</div></div>
+            </div>
+          </div>
+        </DCArtboard>
+
+        <DCArtboard id="rows" label="Banners · transaction rows" width={400} height={340}>
+          <div className="ab">
+            <h4>Banners</h4>
+            <div className="stk" style={{ marginBottom: 16 }}>
+              <div className="banner banner-win">Cashed out at 2.41× · +60.25</div>
+              <div className="banner banner-loss">Insufficient funds — reduce the amount.</div>
+            </div>
+            <h4>Transaction row</h4>
+            <div className="tx-row" style={{ padding: "8px 0" }}>
+              <div className="tx-ic"><span style={{ color: "var(--win)", fontWeight: 700 }}>↓</span></div>
+              <div className="tx-main"><div className="t1">Deposit</div><div className="t2"><span className="pill pill-win"><span className="dot"></span>Confirmed</span> · 8m ago</div></div>
+              <span className="tx-amt in mono">+500.00</span>
+            </div>
+          </div>
+        </DCArtboard>
+      </DCSection>
+    </DesignCanvas>
+  );
+}
+ReactDOM.createRoot(document.getElementById("root")).render(<Canvas />);
+</script>
+</body>
+</html>

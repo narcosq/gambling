@@ -1,0 +1,133 @@
+/* ============================================================
+   AURUM — Telegram Mini App crypto casino
+   Design tokens. Dark-first, with light overrides.
+   Premium gold-on-near-black. Helvetica display + JetBrains mono.
+   ============================================================ */
+
+:root {
+  /* ---- Type ---- */
+  --font-display: "Helvetica Neue", Helvetica, Arial, "Segoe UI", sans-serif;
+  --font-body: "Helvetica Neue", Helvetica, Arial, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* type scale (mobile) */
+  --t-display: 56px;   /* huge multiplier */
+  --t-h1: 30px;
+  --t-h2: 22px;
+  --t-h3: 18px;
+  --t-body: 15px;
+  --t-sm: 13px;
+  --t-xs: 11px;
+  --lh-tight: 1.04;
+  --lh-snug: 1.2;
+  --lh-body: 1.45;
+  --tracking-tight: -0.02em;
+  --tracking-wide: 0.08em;
+
+  /* ---- Radii ---- */
+  --r-xs: 8px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+
+  /* ---- Spacing (4-base) ---- */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px;
+  --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px;
+
+  /* ---- Motion ---- */
+  --dur-fast: 120ms;
+  --dur-mid: 220ms;
+  --dur-slow: 380ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ---- Brand accents (shared across themes) ---- */
+  --gold: #d4af37;
+  --gold-bright: #f0d98c;
+  --gold-deep: #a98326;
+  --champagne: #e8e2d0;
+
+  /* semantic — consistent chroma, varied hue (oklch) */
+  --win: oklch(0.78 0.13 158);     /* emerald */
+  --win-soft: oklch(0.78 0.13 158 / 0.16);
+  --loss: oklch(0.68 0.18 22);     /* red */
+  --loss-soft: oklch(0.68 0.18 22 / 0.16);
+  --warn: oklch(0.80 0.13 75);     /* amber */
+  --info: oklch(0.74 0.11 230);    /* cool blue for verified/trust */
+  --info-soft: oklch(0.74 0.11 230 / 0.16);
+}
+
+/* ===================== DARK (default) ===================== */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-0: #06080c;          /* app base, deepest */
+  --bg-1: #0b0e15;          /* page surface */
+  --bg-2: #12161f;          /* card */
+  --bg-3: #1a1f2b;          /* elevated / input */
+  --bg-4: #232936;          /* hover / chip */
+
+  --surface-glass: rgba(20, 24, 33, 0.72);
+  --surface-grad: linear-gradient(180deg, #141925 0%, #0e121b 100%);
+
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-gold: rgba(212, 175, 55, 0.30);
+
+  --text-pri: #f6f4ec;      /* warm white */
+  --text-sec: #aab0bd;
+  --text-muted: #6c7282;
+  --text-inverse: #0a0d12;
+
+  --gold-text: var(--gold-bright);
+
+  /* glows / shadows */
+  --shadow-card: 0 1px 0 rgba(255,255,255,0.03) inset, 0 8px 24px rgba(0,0,0,0.45);
+  --shadow-pop: 0 18px 50px rgba(0,0,0,0.6);
+  --glow-gold: 0 0 0 1px rgba(212,175,55,0.35), 0 6px 22px rgba(212,175,55,0.28), 0 0 40px rgba(212,175,55,0.12);
+  --glow-win: 0 0 0 1px oklch(0.78 0.13 158 / 0.5), 0 6px 22px oklch(0.78 0.13 158 / 0.28);
+  --glow-loss: 0 0 0 1px oklch(0.68 0.18 22 / 0.5), 0 6px 22px oklch(0.68 0.18 22 / 0.25);
+
+  /* crash multiplier gradient (safe -> hot) */
+  --grad-mult: linear-gradient(90deg, #3fcf8e 0%, var(--gold-bright) 45%, var(--gold) 65%, #ff7a45 85%, #ff4d4d 100%);
+  --grad-gold: linear-gradient(135deg, var(--gold-bright) 0%, var(--gold) 55%, var(--gold-deep) 100%);
+}
+
+/* ===================== LIGHT ===================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-0: #efece3;
+  --bg-1: #f6f3ea;
+  --bg-2: #ffffff;
+  --bg-3: #f1ede2;
+  --bg-4: #e9e4d6;
+
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --surface-grad: linear-gradient(180deg, #ffffff 0%, #f7f4ec 100%);
+
+  --border: rgba(20, 18, 10, 0.10);
+  --border-strong: rgba(20, 18, 10, 0.18);
+  --border-gold: rgba(168, 131, 38, 0.45);
+
+  --text-pri: #14110a;
+  --text-sec: #5b574c;
+  --text-muted: #918b7c;
+  --text-inverse: #fbf8f0;
+
+  --gold-text: var(--gold-deep);
+
+  --shadow-card: 0 1px 2px rgba(40,34,18,0.06), 0 10px 26px rgba(40,34,18,0.08);
+  --shadow-pop: 0 20px 50px rgba(40,34,18,0.16);
+  --glow-gold: 0 0 0 1px rgba(168,131,38,0.45), 0 8px 22px rgba(212,175,55,0.30);
+  --glow-win: 0 0 0 1px oklch(0.62 0.14 158 / 0.5), 0 6px 18px oklch(0.62 0.14 158 / 0.22);
+  --glow-loss: 0 0 0 1px oklch(0.6 0.19 22 / 0.5), 0 6px 18px oklch(0.6 0.19 22 / 0.2);
+
+  --win: oklch(0.62 0.15 158);
+  --loss: oklch(0.6 0.2 22);
+  --grad-mult: linear-gradient(90deg, #1f9d63 0%, var(--gold) 45%, var(--gold-deep) 65%, #e2622b 85%, #d63b3b 100%);
+}

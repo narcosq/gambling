@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>AURUM — Telegram Mini App Casino</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="styles/tokens.css" />
+<link rel="stylesheet" href="styles/app.css" />
+<style>
+  html, body { height: 100%; background: #0a0a0d; }
+  /* stage that letterboxes the phone */
+  .stage {
+    position: fixed; inset: 0;
+    display: grid; place-items: center;
+    background:
+      radial-gradient(120% 80% at 50% -10%, rgba(212,175,55,0.08), transparent 60%),
+      #0a0a0d;
+    overflow: hidden;
+  }
+  .device-scale { transform-origin: center center; }
+  .device {
+    width: 390px; height: 844px;
+    border-radius: 46px;
+    background: #06080c;
+    border: 1px solid rgba(255,255,255,0.08);
+    box-shadow: 0 0 0 10px #15161a, 0 0 0 11px rgba(255,255,255,0.04), 0 40px 100px rgba(0,0,0,0.7);
+    overflow: hidden;
+    position: relative;
+  }
+  #root, #root > .tg-app { width: 100%; height: 100%; }
+  /* on small/real screens, fill the viewport */
+  @media (max-width: 430px) {
+    .device { width: 100vw; height: 100svh; border-radius: 0; border: none; box-shadow: none; }
+    .device-scale { transform: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="device-scale" id="scaler">
+    <div class="device">
+      <div id="root"></div>
+    </div>
+  </div>
+</div>
+
+<template id="__bundler_thumbnail">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect width="100" height="100" fill="#06080c"/>
+    <rect x="34" y="30" width="32" height="40" rx="6" fill="#d4af37"/>
+    <text x="50" y="58" font-family="Helvetica" font-weight="800" font-size="26" fill="#06080c" text-anchor="middle">A</text>
+  </svg>
+</template>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+
+<script>
+  // letterbox-scale the device to fit any viewport
+  function fitDevice() {
+    var s = document.getElementById("scaler");
+    if (window.innerWidth <= 430) { s.style.transform = "none"; return; }
+    var scale = Math.min((window.innerWidth - 40) / 390, (window.innerHeight - 40) / 844, 1);
+    s.style.transform = "scale(" + scale + ")";
+  }
+  window.addEventListener("resize", fitDevice);
+  fitDevice();
+</script>
+
+<!-- Precompiled from app/*.jsx (regenerate bundle.js if you edit the JSX) -->
+<script src="app/bundle.js"></script>
+
+</body>
+</html>
