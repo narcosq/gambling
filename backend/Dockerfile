@@ -16,7 +16,7 @@ COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 
 # --- runtime ---------------------------------------------------------------
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.14-slim-bookworm AS runtime
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
