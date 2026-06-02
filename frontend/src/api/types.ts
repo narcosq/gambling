@@ -35,10 +35,14 @@ export interface MeResponse {
   balances: Balance[];
   rg_limits: RgLimits;
   active_seed_hash: string;
+  /** True when the user has TOTP 2FA enabled (withdrawals then require a code). */
+  two_factor_enabled?: boolean;
 }
 
 export interface FairnessInfo {
   seed_hash: string;
+  /** Present on real bet responses; the backend echoes the active client seed. */
+  client_seed?: string;
   nonce: number;
 }
 
@@ -77,17 +81,60 @@ export interface MinesBetPayload {
   mines: number;
 }
 
+/* ---- auth / 2FA ---- */
+/** TOTP enrollment: the shared secret (shown once) + otpauth:// provisioning URI. */
+export interface TwoFactorEnrollment {
+  secret: string;
+  otpauthUri: string;
+}
+
 /* ---- wallet ---- */
 export interface DepositInfo {
   address: string;
   memo: string;
   min_deposit: string;
+  /** Confirmations required before a deposit is credited (backend: confirmations_required). */
   confirmations: number;
+  jetton_master?: string;
+  network?: string;
+  /** Authoritative withdrawal config so the UI can show a real fee/min readout. */
+  min_withdrawal: string;
+  withdrawal_fee: string;
 }
 export interface WithdrawPayload {
   to_address: string;
   amount: string;
+  /** Always sent by the client; the backend de-duplicates retries by this key. */
   idempotency_key?: string;
+  /** Required when the user has 2FA enabled; ignored otherwise. */
+  two_factor_code?: string;
+}
+/** Server result of a withdrawal request (backend WithdrawalResult). */
+export interface WithdrawalResult {
+  id: string;
+  status: string;
+  amount: string;
+  fee: string;
+  receive: string;
+  balance: string;
+  /** True when the withdrawal was queued for manual review. */
+  review: boolean;
+}
+/** A whitelisted withdrawal destination. */
+export interface WithdrawalAddress {
+  id: string;
+  address: string;
+  label?: string | null;
+  created_at: string;
+}
+/** A ton_proof challenge payload to be signed by the connected wallet. */
+export interface TonConnectChallenge {
+  payload: string;
+  valid_for: string;
+}
+/** Result of verifying a signed ton_proof and linking the wallet. */
+export interface TonConnectLinkResult {
+  linked_address: string;
 }
 export type TxType = 'deposit' | 'withdraw' | 'win' | 'bet';
 export type TxStatus = 'pending' | 'confirmed' | 'failed';

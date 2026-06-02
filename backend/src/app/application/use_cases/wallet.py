@@ -70,6 +70,8 @@ class WalletService:
             confirmations_required=self._s.deposit_confirmations,
             jetton_master=self._s.usdt_jetton_master,
             network=self._s.ton_network,
+            min_withdrawal=self._s.min_withdrawal,
+            withdrawal_fee=self._s.withdrawal_fee,
         )
 
     async def request_withdrawal(

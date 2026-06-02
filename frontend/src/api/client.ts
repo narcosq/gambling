@@ -15,14 +15,18 @@ import type {
   MinesBetPayload,
   DepositInfo,
   WithdrawPayload,
+  WithdrawalResult,
+  WithdrawalAddress,
   TransactionsPage,
+  TonConnectChallenge,
+  TonConnectLinkResult,
+  TwoFactorEnrollment,
   SeedInfo,
   RotateResponse,
   LeaderboardWindow,
   LeaderboardMetric,
   LeaderboardEntry,
   HistoryPage,
-  Transaction,
 } from './types';
 
 export interface MinesRoundState {
@@ -49,6 +53,11 @@ export interface AurumApi {
   authTelegram(initData: string): Promise<AuthResponse>;
   me(): Promise<MeResponse>;
 
+  // two-factor (TOTP) step-up
+  enroll2fa(): Promise<TwoFactorEnrollment>;
+  enable2fa(code: string): Promise<void>;
+  disable2fa(code: string): Promise<void>;
+
   // instant games
   betDice(p: DiceBetPayload): Promise<InstantGameResult>;
   betCoinflip(p: CoinflipBetPayload): Promise<InstantGameResult>;
@@ -63,8 +72,17 @@ export interface AurumApi {
 
   // wallet
   depositInfo(): Promise<DepositInfo>;
-  withdraw(p: WithdrawPayload): Promise<Transaction>;
+  withdraw(p: WithdrawPayload): Promise<WithdrawalResult>;
   transactions(cursor?: string): Promise<TransactionsPage>;
+
+  // withdrawal address allow-list
+  listAddresses(): Promise<WithdrawalAddress[]>;
+  addAddress(address: string, label?: string): Promise<WithdrawalAddress>;
+  deleteAddress(id: string): Promise<void>;
+
+  // TON Connect wallet linking (ton_proof challenge → verify)
+  tonconnectChallenge(): Promise<TonConnectChallenge>;
+  tonconnectVerify(address: string, proof: string): Promise<TonConnectLinkResult>;
 
   // fairness
   fairnessSeed(): Promise<SeedInfo>;

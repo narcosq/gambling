@@ -43,6 +43,11 @@ class MeView:
     active_seed_hash: str
     rg_limits: dict[str, Any]
     session_minutes_today: int
+    two_factor_enabled: bool = False
+    # Account-wide reality-check cadence (minutes) from operator config. This is a
+    # global reminder interval (driven by the reality-check worker), NOT a per-user
+    # RG limit — the UI shows it as informational, never writes it via /api/rg/limits.
+    reality_check_minutes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +101,10 @@ class DepositInfo:
     confirmations_required: int
     jetton_master: str
     network: str
+    # Withdrawal-side config surfaced alongside deposit info so the wallet UI
+    # can render an authoritative fee / minimum readout before submitting.
+    min_withdrawal: Decimal
+    withdrawal_fee: Decimal
 
 
 @dataclass(frozen=True, slots=True)

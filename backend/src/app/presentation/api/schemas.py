@@ -145,6 +145,10 @@ def me_json(me: MeView) -> dict[str, Any]:
         "active_seed_hash": me.active_seed_hash,
         "rg_limits": me.rg_limits,
         "session_minutes_today": me.session_minutes_today,
+        "two_factor_enabled": me.two_factor_enabled,
+        # Account-wide reality-check cadence (informational; reminders are global,
+        # not a per-user RG limit). 0 means reminders are effectively off.
+        "reality_check_minutes": me.reality_check_minutes,
     }
 
 
@@ -199,6 +203,8 @@ def deposit_info_json(d: DepositInfo) -> dict[str, Any]:
         "confirmations_required": d.confirmations_required,
         "jetton_master": d.jetton_master,
         "network": d.network,
+        "min_withdrawal": str(d.min_withdrawal),
+        "withdrawal_fee": str(d.withdrawal_fee),
     }
 
 

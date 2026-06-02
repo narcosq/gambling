@@ -256,7 +256,7 @@ export function GamesTab() {
     <div className="tg-page fade-in">
       <ScreenHeader
         title="Games"
-        sub="6 originals · all provably fair"
+        sub="7 originals · all provably fair"
         right={<FairBadge small onClick={() => ctx.nav('fairness')} />}
       />
       <div className="game-grid">

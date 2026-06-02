@@ -560,3 +560,73 @@ export function playSlots(
     result: { grid, glyphs, win_lines: winLines, multiplier },
   };
 }
+
+/* ============================================================
+   UNIFIED VERIFIER
+   One client-side entry point that recomputes ANY game's outcome from
+   the revealed server seed + client seed + nonce + params. Used by both
+   the offline mock client and the in-app provably-fair verifier so the
+   exact same parity-proven math backs every "verify" surface.
+   ============================================================ */
+export interface VerifyInput {
+  serverSeed: string;
+  clientSeed: string;
+  nonce: number;
+  game: string;
+  params: Record<string, unknown>;
+}
+
+/** Recompute a round's full outcome (multiplier + won + result). Returns
+    null for an unknown game id. Never throws on missing params — it falls
+    back to the sane defaults the games use. */
+export function recomputeOutcome(input: VerifyInput): GameOutcome<unknown> | null {
+  const { serverSeed, clientSeed, nonce, game, params } = input;
+  const p = params;
+  switch (game) {
+    case 'dice':
+      return playDice(serverSeed, clientSeed, nonce, {
+        target: Number(p.target ?? 50),
+        direction: (p.direction as 'over' | 'under') ?? 'over',
+      });
+    case 'coinflip':
+      return playCoinflip(serverSeed, clientSeed, nonce, {
+        side: (p.side as 'heads' | 'tails') ?? 'heads',
+      });
+    case 'plinko':
+      return playPlinko(serverSeed, clientSeed, nonce, {
+        rows: Number(p.rows ?? 10),
+        risk: (p.risk as PlinkoRisk) ?? 'med',
+      });
+    case 'roulette':
+      return playRoulette(serverSeed, clientSeed, nonce, {
+        bets: (p.bets as RouletteBetInput[]) ?? [],
+      });
+    case 'slots':
+      return playSlots(serverSeed, clientSeed, nonce);
+    case 'mines':
+      return playMines(serverSeed, clientSeed, nonce, { mines: Number(p.mines ?? 3) });
+    default:
+      return null;
+  }
+}
+
+/** A short, human-readable label for a recomputed outcome, per game. */
+export function describeOutcome(game: string, outcome: GameOutcome<unknown>): string {
+  const r = outcome.result as Record<string, unknown>;
+  switch (game) {
+    case 'dice':
+      return `roll ${String(r.roll)} · ${outcome.won ? 'win' : 'loss'}`;
+    case 'coinflip':
+      return `${String(r.landed)} · ${outcome.won ? 'win' : 'loss'}`;
+    case 'plinko':
+      return `bucket ${String(r.bucket)} · ${outcome.multiplier}×`;
+    case 'roulette':
+      return `pocket ${String(r.pocket)} (${String(r.color)}) · ${outcome.multiplier}×`;
+    case 'slots':
+      return outcome.won ? `${outcome.multiplier}× win` : 'no line';
+    case 'mines':
+      return `mines at ${(r.mine_positions as number[] | undefined)?.join(', ') ?? '—'}`;
+    default:
+      return outcome.won ? `${outcome.multiplier}× win` : 'loss';
+  }
+}

@@ -31,10 +31,14 @@ class AccountService:
         uow_factory: UnitOfWorkFactory,
         clock: Clock,
         session_activity: SessionActivityStore | None = None,
+        reality_check_minutes: int = 0,
     ) -> None:
         self._uow = uow_factory
         self._clock = clock
         self._activity = session_activity
+        # Account-wide reality-check cadence (operator config). Surfaced on /api/me as
+        # informational; reminders are delivered globally by the reality-check worker.
+        self._reality_check_minutes = reality_check_minutes
 
     async def get_me(self, user_id: int) -> MeView:
         async with self._uow() as uow:
@@ -44,6 +48,7 @@ class AccountService:
             balances = await uow.ledger.balances_for_user(user_id)
             seed = await uow.fairness.get_active(user_id)
             limits = await uow.rg.get_limits(user_id)
+            two_factor = await uow.users.get_two_factor(user_id)
         # Project real continuous-session minutes from the activity store (RG control).
         session_minutes = 0
         if self._activity is not None:
@@ -54,6 +59,8 @@ class AccountService:
             active_seed_hash=seed.server_seed_hash if seed else "",
             rg_limits=_rg_to_dict(limits),
             session_minutes_today=session_minutes,
+            two_factor_enabled=two_factor.enabled,
+            reality_check_minutes=self._reality_check_minutes,
         )
 
     async def acknowledge_age(self, user_id: int) -> None:

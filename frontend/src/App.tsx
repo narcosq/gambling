@@ -24,6 +24,7 @@ import { History } from '@/screens/History';
 import { Crash } from '@/screens/Crash';
 import { Mines } from '@/screens/Mines';
 import { Dice } from '@/screens/Dice';
+import { Coinflip } from '@/screens/Coinflip';
 import { Plinko } from '@/screens/Plinko';
 import { Roulette } from '@/screens/Roulette';
 import { Slots } from '@/screens/Slots';
@@ -51,6 +52,8 @@ function Screen({ id }: { id: ScreenId }) {
       return <Mines />;
     case 'dice':
       return <Dice />;
+    case 'coinflip':
+      return <Coinflip />;
     case 'plinko':
       return <Plinko />;
     case 'roulette':

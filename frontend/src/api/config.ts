@@ -23,3 +23,7 @@ export const USE_MOCKS = envFlag(import.meta.env.VITE_USE_MOCKS, true);
 export const TONCONNECT_MANIFEST =
   import.meta.env.VITE_TONCONNECT_MANIFEST ??
   `${typeof window !== 'undefined' ? window.location.origin : ''}/tonconnect-manifest.json`;
+
+/** Telegram bot username (no @) that backs the mini app. Used to build the
+    referral deep-link `t.me/<bot>?start=<username>`. */
+export const BOT_USERNAME = import.meta.env.VITE_BOT_USERNAME ?? 'aurum_bot';

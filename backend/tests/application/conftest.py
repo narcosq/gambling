@@ -75,7 +75,9 @@ def wiring(
         operator_config=operator_config,
         auth=AuthService(uowf, settings, clock, tokens, sessions, telegram, activity),
         two_factor=TwoFactorService(uowf, settings, clock),
-        account=AccountService(uowf, clock, activity),
+        account=AccountService(
+            uowf, clock, activity, reality_check_minutes=settings.reality_check_minutes
+        ),
         games=GameService(uowf, settings, clock, activity, game_flags=operator_config),
         fairness=FairnessService(uowf, clock),
         wallet=WalletService(uowf, settings, clock, ton, sessions),

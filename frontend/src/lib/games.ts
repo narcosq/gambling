@@ -4,7 +4,7 @@
    ============================================================ */
 import type { IconName } from './icons';
 
-export type GameId = 'crash' | 'mines' | 'dice' | 'plinko' | 'roulette' | 'slots';
+export type GameId = 'crash' | 'mines' | 'dice' | 'coinflip' | 'plinko' | 'roulette' | 'slots';
 
 export interface GameMeta {
   id: GameId;
@@ -21,6 +21,7 @@ export const GAMES: GameMeta[] = [
   { id: 'crash', name: 'Crash', glyph: '🚀', rtp: '99%', hue: 18, live: true, tag: 'hot', desc: 'Cash out before it busts' },
   { id: 'mines', name: 'Mines', glyph: '💎', rtp: '99%', hue: 158, tag: null, desc: 'Find gems, dodge mines' },
   { id: 'dice', name: 'Dice', glyph: '🎲', rtp: '99%', hue: 230, tag: null, desc: 'Roll over / under' },
+  { id: 'coinflip', name: 'Coinflip', glyph: '🪙', rtp: '99%', hue: 45, tag: 'new', desc: 'Heads or tails · 50/50' },
   { id: 'plinko', name: 'Plinko', glyph: '🔻', rtp: '99%', hue: 280, tag: null, desc: 'Drop & multiply' },
   { id: 'roulette', name: 'Roulette', glyph: '🎯', rtp: '97.3%', hue: 0, tag: null, desc: 'European single-zero' },
   { id: 'slots', name: 'Slots', glyph: '🍒', rtp: '96.2%', hue: 45, tag: 'new', desc: '3×5 · 20 lines' },
@@ -30,6 +31,7 @@ export const GAME_ICONS: Record<GameId, IconName> = {
   crash: 'trend',
   mines: 'gem',
   dice: 'dice',
+  coinflip: 'refresh',
   plinko: 'target',
   roulette: 'target',
   slots: 'cherry',

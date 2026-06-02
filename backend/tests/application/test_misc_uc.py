@@ -9,6 +9,7 @@ import pytest
 
 from app.domain.errors import AuthError, FairnessError, GameRoundError
 from app.domain.money import Currency, Money
+from app.presentation.api.schemas import me_json
 
 pytestmark = pytest.mark.asyncio
 USDT = Currency.USDT
@@ -54,6 +55,17 @@ async def test_get_me_and_age_ack(
 async def test_get_me_unknown_user(wiring: SimpleNamespace) -> None:
     with pytest.raises(LookupError):
         await wiring.account.get_me(9999)
+
+
+async def test_get_me_exposes_global_reality_check_minutes(
+    make_user: Callable[..., Awaitable[int]], wiring: SimpleNamespace
+) -> None:
+    # The account-wide reality-check cadence comes from operator config (not a
+    # per-user RG limit) and is surfaced on /api/me for the UI to display.
+    uid = await make_user()
+    me = await wiring.account.get_me(uid)
+    assert me.reality_check_minutes == wiring.settings.reality_check_minutes
+    assert me_json(me)["reality_check_minutes"] == wiring.settings.reality_check_minutes
 
 
 # --- fairness ---

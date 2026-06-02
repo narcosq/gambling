@@ -81,7 +81,12 @@ class Container:
             self.session_activity,
         )
         self.two_factor = TwoFactorService(self.uow_factory, settings, self.clock)
-        self.account = AccountService(self.uow_factory, self.clock, self.session_activity)
+        self.account = AccountService(
+            self.uow_factory,
+            self.clock,
+            self.session_activity,
+            reality_check_minutes=settings.reality_check_minutes,
+        )
         self.games = GameService(
             self.uow_factory,
             settings,
