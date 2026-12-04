@@ -20,7 +20,7 @@ ENV VITE_USE_MOCKS=$VITE_USE_MOCKS \
     VITE_TONCONNECT_MANIFEST=$VITE_TONCONNECT_MANIFEST
 RUN pnpm build
 
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
